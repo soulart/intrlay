@@ -5,7 +5,22 @@ from pathlib import Path
 import intrlay
 from contracts import IndexedChoiceKind, IndexedEnumsView, NumericInputsView, NumericTag, ZNumericTag, NumericEnumFieldsView
 from contracts import ProjectionEdgesView, FlattenedEmptyChoiceKind, CachedEmptyChoiceKind
-from contracts import EmptyNumericTailView, ZeroSizeSequencesView
+from contracts import EmptyNumericTailView, IndexCollectionsView, ZeroSizeSequencesView
+
+index_input = {
+    "indices": memoryview(array("I", [0, 0xffffffff])), "fixed": [3, 4, 5], "optional": [6],
+    "structural": [7, 8], "projected": [memoryview(array("I", [9]))],
+}
+indices = IndexCollectionsView.create(index_input)
+assert bytes(indices.storage.bytes) == Path("target/regressions/index-collections.bin").read_bytes()
+assert indices.indices.format == "I" and indices.indices.tolist() == [0, 0xffffffff]
+assert indices.fixed.tolist() == [3, 4, 5] and indices.optional.tolist() == [6]
+assert not isinstance(indices.structural, memoryview) and indices.structural[1] == 8
+assert indices.projected[0].tolist() == [9]
+indices.indices[1] = 42
+assert IndexCollectionsView(indices.storage.bytes).indices[1] == 42
+assert IndexCollectionsView.create({**index_input, "optional": None}).optional is None
+assert IndexCollectionsView.create({**index_input, "optional": []}).optional.tolist() == []
 
 tail_owner = bytearray([0xa5] * 11)
 tail_input = {"prefix": [7] * 9, "trailer": memoryview(array("d"))}

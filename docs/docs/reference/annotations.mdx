@@ -344,8 +344,9 @@ Supported lane types
 are `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, and `f64`.
 
 Sequences of numeric scalars and homogeneous numeric fixed arrays use numeric
-views by default, independently of ownership. `project = "fields"` requests
-structural collection access.
+views by default, independently of ownership. This includes transparent wrappers
+that expose one numeric scalar and occupy exactly its size on the wire.
+`project = "fields"` requests structural collection access.
 Sequences of fixed arrays retain their element boundaries unless explicitly
 projected, so `Vec<[f32; 3]>` returns a collection of three-element numeric views.
 An explicit numeric `project` also selects packed construction input: TypeScript

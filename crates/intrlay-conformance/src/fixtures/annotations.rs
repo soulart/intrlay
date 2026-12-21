@@ -159,6 +159,30 @@ struct IndexedHints {
 #[intrlay(transparent)]
 #[repr(C, align(16))]
 struct Identifier(u32);
+
+#[derive(Intrlay)]
+#[repr(transparent)]
+#[intrlay(transparent)]
+struct ItemIndex(u32);
+
+#[derive(Intrlay)]
+#[intrlay(transparent)]
+struct NestedIndex(ItemIndex);
+
+#[derive(Intrlay)]
+#[intrlay(transparent)]
+struct ProjectedIndex(#[intrlay(project = "u32")] u32);
+
+#[derive(Intrlay)]
+struct IndexCollections {
+    indices: Vec<ItemIndex>,
+    fixed: [NestedIndex; 3],
+    optional: Option<Vec<ItemIndex>>,
+    #[intrlay(project = "fields")]
+    structural: Box<[ItemIndex]>,
+    projected: Vec<ProjectedIndex>,
+}
+
 #[derive(Intrlay)]
 #[intrlay(transparent)]
 struct MaybeValue(Option<u32>);
@@ -408,6 +432,7 @@ fn emit_annotation_contracts(fixtures: &mut Fixtures) -> Result<(), Box<dyn Erro
     registry.export::<Contracts>("Contracts");
     registry.export::<IndexedEnums>("IndexedEnums");
     registry.export::<NumericInputs>("NumericInputs");
+    registry.export::<IndexCollections>("IndexCollections");
     registry.export::<ProjectionEdges>("ProjectionEdges");
     registry.export::<ZeroSizeSequences>("ZeroSizeSequences");
     registry.export::<EmptyNumericTail>("EmptyNumericTail");
@@ -495,6 +520,35 @@ fn emit_annotation_contracts(fixtures: &mut Fixtures) -> Result<(), Box<dyn Erro
                 },
             )?,
         )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn transparent_numeric_elements_use_bulk_writers() -> Result<(), Box<dyn Error>> {
+    #[derive(Intrlay)]
+    #[intrlay(transparent)]
+    struct Flag(bool);
+
+    fn sequence<T: Intrlay<Value = T> + 'static>() -> intrlay::schema::Schema {
+        let mut registry = Registry::new();
+        registry.export::<Vec<T>>("Values");
+        registry.finish()
+    }
+
+    for (language, bulk) in [
+        (Language::TypeScript, "globalThis.ArrayBuffer.isView(value)"),
+        (Language::Python, "_intrlay.try_copy_numeric_array("),
+        (Language::Dart, "Array(storage, payloadOffset,"),
+    ] {
+        assert!(generate(&sequence::<NestedIndex>(), language)?.contains(bulk));
+        for schema in [
+            sequence::<Identifier>(),
+            sequence::<ProjectedIndex>(),
+            sequence::<Flag>(),
+        ] {
+            assert!(!generate(&schema, language)?.contains(bulk));
+        }
     }
     Ok(())
 }
@@ -931,15 +985,23 @@ fn emit_projection_payloads(fixtures: &mut Fixtures) -> Result<(), Box<dyn Error
         tags: vec![NumericTag::Second, NumericTag::First],
         empty: [],
     })?;
+    let indices = intrlay::create::<IndexCollections>(&IndexCollections {
+        indices: vec![ItemIndex(0), ItemIndex(u32::MAX)],
+        fixed: [3, 4, 5].map(|value| NestedIndex(ItemIndex(value))),
+        optional: Some(vec![ItemIndex(6)]),
+        structural: [ItemIndex(7), ItemIndex(8)].into(),
+        projected: vec![ProjectedIndex(9)],
+    })?;
     let zero_size = intrlay::create::<ZeroSizeSequences>(&ZeroSizeSequences {
         numeric: vec![EmptyProjected {}, EmptyProjected {}],
         ordinary: vec![EmptyProjected {}, EmptyProjected {}, EmptyProjected {}],
     })?;
     fixtures.insert("regressions/indexed-enums.bin", indexed.as_ref())?;
     fixtures.insert("regressions/numeric-inputs.bin", numeric.as_ref())?;
+    fixtures.insert("regressions/index-collections.bin", indices.as_ref())?;
     fixtures.insert("regressions/projection-data.dart", format!(
-        "// Rust reference encodings for native and JavaScript consumers.\nconst indexedEnumBytes = {:?};\nconst numericInputBytes = {:?};\nconst zeroSizeSequenceBytes = {:?};\n",
-        indexed.as_ref(), numeric.as_ref(), zero_size.as_ref(),
+        "// Rust reference encodings for native and JavaScript consumers.\nconst indexedEnumBytes = {:?};\nconst numericInputBytes = {:?};\nconst indexCollectionBytes = {:?};\nconst zeroSizeSequenceBytes = {:?};\n",
+        indexed.as_ref(), numeric.as_ref(), indices.as_ref(), zero_size.as_ref(),
     ))?;
     Ok(())
 }

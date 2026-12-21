@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.9]
+
+- TypeScript, Python, and Dart now generate numeric views and use the same
+  bulk copy paths as primitive arrays for sequences and fixed arrays of
+  transparent wrappers around a single numeric scalar. Nested wrappers work
+  when their wire layout matches the scalar exactly.
+- Padded wrappers and booleans retain structural access. Explicit projections
+  take precedence.
+
+Regenerate bindings to pick up the new accessors. Use `project = "fields"` to
+keep structural collection access. The wire format is unchanged.
+
 ## [0.1.8]
 
 - TypeScript and Dart now generate union size calculations only for variants

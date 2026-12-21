@@ -12,7 +12,30 @@ void _equal(Uint8List actual, Uint8List expected) {
   for (var i = 0; i < actual.length; ++i) { _check(actual[i] == expected[i]); }
 }
 
+void checkIndexCollections() {
+  IndexCollectionsView create(intrlay.SequenceInput<int>? optional) =>
+      IndexCollectionsView.create(IndexCollectionsInput(
+        indices: intrlay.SequenceInput.from(Uint32List.fromList([0, 0xffffffff])),
+        fixed: const intrlay.FixedArrayInput.from([3, 4, 5]),
+        optional: optional,
+        structural: const intrlay.SequenceInput.from([7, 8]),
+        projected: intrlay.SequenceInput.from([Uint32List.fromList([9])]),
+      ));
+  final view = create(const intrlay.SequenceInput.from([6]));
+  _equal(view.storage.bytes, Uint8List.fromList(indexCollectionBytes));
+  final Uint32List indices = view.indices;
+  final Uint32List fixed = view.fixed;
+  final Uint32List optional = view.optional!;
+  _check(indices[1] == 0xffffffff && fixed[2] == 5 && optional.single == 6);
+  _check(view.structural[1] == 8 && view.projected[0].single == 9);
+  indices[1] = 42;
+  _check(IndexCollectionsView(view.storage.bytes).indices[1] == 42);
+  _check(create(null).optional == null);
+  _check(create(const intrlay.SequenceInput.from([])).optional!.isEmpty);
+}
+
 void checkProjections() {
+  checkIndexCollections();
   final tailOwner = Uint8List(11)..fillRange(0, 11, 0xa5);
   final tailInput = EmptyNumericTailInput(
     prefix: intrlay.FixedArrayInput.from(Uint8List(9)..fillRange(0, 9, 7)), trailer: Float64List(0),

@@ -455,19 +455,12 @@ fn write_array(
     } else {
         writeln!(output, "    const payloadOffset = offset;")?;
     }
-    let bulk_scalar = match element_node.kind {
-        Kind::Scalar(scalar) if scalar != Scalar::Bool => {
-            // Node 24 / V8: set dispatch costs more than a short fixed loop.
-            // Byte loops remain competitive longer than wider numeric lanes.
-            let loop_limit = if scalar.layout().size() == 1 { 16 } else { 8 };
-            if matches!(node.kind, Kind::Array { length, .. } if length <= loop_limit) {
-                None
-            } else {
-                Some(scalar)
-            }
-        }
-        _ => None,
-    };
+    let bulk_scalar = plan.numeric_element(element).filter(|scalar| {
+        // Node 24 / V8: set dispatch costs more than a short fixed loop.
+        // Byte loops remain competitive longer than wider numeric lanes.
+        let loop_limit = if scalar.layout().size() == 1 { 16 } else { 8 };
+        !matches!(node.kind, Kind::Array { length, .. } if length <= loop_limit)
+    });
     writeln!(output, "    if (typeof value !== \"number\") {{")?;
     let indent = if let Some(scalar) = bulk_scalar {
         // The input contract already requires ArrayLike. ArrayBuffer views here

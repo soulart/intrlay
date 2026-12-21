@@ -512,9 +512,9 @@ fn write_array(
     } else {
         "value"
     };
-    match &plan.nodes[element].kind {
-        Kind::Scalar(scalar) if *scalar != Scalar::Bool => {
-            let method = method(*scalar);
+    match plan.numeric_element(element) {
+        Some(scalar) => {
+            let method = method(scalar);
             // Dart 3.13 AOT and dart2js have different range-copy setup costs.
             // Keep these fixed-extent choices aligned with the runtime limits
             // used when a sequence's length is only known during encoding.
@@ -534,7 +534,7 @@ fn write_array(
                 )?,
             }
         }
-        _ => writeln!(
+        None => writeln!(
             output,
             "  for (core.int index = 0; index < {values}.length; ++index) {{\n    $[write:{element}](storage, payloadOffset + index * {}, {values}[index], cursor);\n  }}",
             plan.nodes[element].layout.size()

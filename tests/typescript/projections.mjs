@@ -1,7 +1,26 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { zeroed } from "../../target/node_modules/@intrlay/runtime/dist/index.js";
-import { IndexedEnumsView, NumericInputsView, NumericEnumFieldsView, ProjectionEdgesView, EmptyNumericTailView, ZeroSizeSequencesView } from "../../target/regressions/contracts.js";
+import {
+    EmptyNumericTailView, IndexCollectionsView, IndexedEnumsView, NumericEnumFieldsView,
+    NumericInputsView, ProjectionEdgesView, ZeroSizeSequencesView,
+} from "../../target/regressions/contracts.js";
+
+const indexInput = {
+    indices: new Uint32Array([0, 0xffffffff]), fixed: [3, 4, 5], optional: [6],
+    structural: [7, 8], projected: [new Uint32Array([9])],
+};
+const indices = IndexCollectionsView.create(indexInput);
+assert.deepEqual(indices.storage.bytes, new Uint8Array(fs.readFileSync("target/regressions/index-collections.bin")));
+assert.deepEqual(indices.indices, indexInput.indices);
+assert.deepEqual(indices.fixed, new Uint32Array([3, 4, 5]));
+assert.deepEqual(indices.optional, new Uint32Array([6]));
+assert.equal(indices.structural.get(1), 8);
+assert.deepEqual(indices.projected.get(0), new Uint32Array([9]));
+indices.indices[1] = 42;
+assert.equal(new IndexCollectionsView(indices.storage.bytes).indices[1], 42);
+assert.equal(IndexCollectionsView.create({ ...indexInput, optional: null }).optional, null);
+assert.deepEqual(IndexCollectionsView.create({ ...indexInput, optional: [] }).optional, new Uint32Array(0));
 
 // Empty f64 projections impose no eight-byte alignment on an otherwise valid buffer.
 const tailOwner = new Uint8Array(11).fill(0xa5);

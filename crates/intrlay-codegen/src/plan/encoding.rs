@@ -2,8 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use intrlay_schema::Scalar;
-
 use super::{Id, Kind, TypeGraph, Variant, ViewPlan};
 use crate::api::{Accessor, CollectionAccessors, IndexedAccessors};
 
@@ -102,6 +100,10 @@ impl TypeGraph {
         })
     }
 
+    fn uses_runtime_array_writer(&self, element: Id) -> bool {
+        self.backend.runtime_numeric_array_writers && self.numeric_element(element).is_some()
+    }
+
     pub fn writer_parameters(&self, id: Id) -> WriterParameters {
         let node = &self.nodes[id];
         if let Some(numeric) = node.numeric_input {
@@ -123,12 +125,7 @@ impl TypeGraph {
             Kind::Scalar(_) | Kind::Unit | Kind::Array { length: 0, .. } => false,
             Kind::Record(fields) => !fields.is_empty(),
             Kind::Enum(variants) => variants.iter().any(|variant| !variant.fields.is_empty()),
-            Kind::Array { element, .. }
-                if self.backend.runtime_numeric_array_writers
-                    && matches!(self.nodes[*element].kind, Kind::Scalar(scalar) if scalar != Scalar::Bool) =>
-            {
-                false
-            }
+            Kind::Array { element, .. } => !self.uses_runtime_array_writer(*element),
             _ => true,
         };
         WriterParameters {
@@ -265,8 +262,7 @@ impl TypeGraph {
                 ),
                 Kind::Array { length: 0, .. } => {}
                 Kind::Sequence(element) | Kind::Array { element, .. }
-                    if !self.backend.runtime_numeric_array_writers
-                        || !matches!(self.nodes[*element].kind, Kind::Scalar(scalar) if scalar != Scalar::Bool) =>
+                    if !self.uses_runtime_array_writer(*element) =>
                 {
                     pending.push(*element);
                 }

@@ -514,8 +514,7 @@ fn write_array(
         "    if not _builtins.isinstance(value, _builtins.int):"
     )?;
     // CPython 3.13: dispatch has no consistent win for 1–2 lanes.
-    if let Kind::Scalar(scalar) = element_node.kind
-        && scalar != Scalar::Bool
+    if let Some(scalar) = plan.numeric_element(element)
         && !matches!(node.kind, Kind::Array { length, .. } if length <= 2)
     {
         writeln!(

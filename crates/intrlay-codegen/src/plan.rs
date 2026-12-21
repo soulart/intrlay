@@ -445,18 +445,12 @@ impl TypeGraph {
                 }
                 // A sequence of arrays retains its element boundaries unless
                 // explicitly projected. This also preserves zero-sized elements.
-                let element = match node.kind {
-                    Kind::Array { element, .. } => Some(element),
-                    Kind::Sequence(element)
-                        if matches!(self.nodes[element].kind, Kind::Scalar(_)) =>
-                    {
-                        Some(element)
-                    }
+                let scalar = match node.kind {
+                    Kind::Array { element, .. } => self.array_scalar(element),
+                    Kind::Sequence(element) => self.numeric_element(element),
                     _ => None,
                 };
-                element
-                    .and_then(|element| self.array_scalar(element))
-                    .map_or(node.options.exposure, Exposure::TypedArray)
+                scalar.map_or(node.options.exposure, Exposure::TypedArray)
             })
             .collect();
         for (id, node) in self.nodes.iter_mut().enumerate() {
@@ -479,12 +473,11 @@ impl TypeGraph {
 
     fn array_scalar(&self, id: Id) -> Option<Scalar> {
         match self.nodes[id].kind {
-            Kind::Scalar(Scalar::Bool) => None,
-            Kind::Scalar(scalar) => Some(scalar),
             Kind::Array { element, .. } => self.array_scalar(element),
-            _ => None,
+            _ => self.numeric_element(id),
         }
     }
+
     pub fn view_name(&self, id: Id) -> String {
         self.nodes[id].view_name.clone()
     }
@@ -504,18 +497,29 @@ impl TypeGraph {
         None
     }
 
-    pub fn scalar_view(&self, id: Id) -> Option<Scalar> {
-        if matches!(self.nodes[id].options.exposure, Exposure::TypedArray(_)) {
-            return None;
+    /// A scalar exposed at the start of the value, including transparent aliases.
+    pub fn scalar_view(&self, mut id: Id) -> Option<Scalar> {
+        let mut exposure = self.nodes[id].options.exposure;
+        while !matches!(exposure, Exposure::TypedArray(_)) {
+            if let Kind::Scalar(scalar) = self.nodes[id].kind {
+                return Some(scalar);
+            }
+            let field = self.folded_field(id)?;
+            if field.offset != 0 {
+                return None;
+            }
+            id = field.ty;
+            exposure = field.options.exposure;
         }
-        if let Some(field) = self.folded_field(id) {
-            return self.scalar_view(field.ty);
-        }
-        if let Kind::Scalar(scalar) = self.nodes[id].kind {
-            Some(scalar)
-        } else {
-            None
-        }
+        None
+    }
+
+    /// Numeric views and bulk copies both require exactly one lane per element.
+    /// A transparent wrapper can still have trailing padding in its wire layout.
+    pub fn numeric_element(&self, id: Id) -> Option<Scalar> {
+        self.scalar_view(id).filter(|scalar| {
+            *scalar != Scalar::Bool && self.nodes[id].layout.size() == scalar.layout().size()
+        })
     }
 
     /// Whether borrowing the value can expose mutable content without resizing it.
