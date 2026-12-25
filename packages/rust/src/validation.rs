@@ -108,6 +108,24 @@ impl<'a> Validator<'a> {
         result
     }
 
+    /// Borrows an individually checked child before its parent's invariants hold.
+    ///
+    /// # Errors
+    /// Propagates validation errors using this traversal's reservation and depth limits.
+    #[doc(hidden)]
+    #[inline]
+    pub fn field_view<C: Intrlay>(&mut self, offset: usize) -> Result<C::View<'a>, DecodeError> {
+        // Derives have already reserved the enclosing record. Also cover this
+        // child's header when called directly on a fresh validator.
+        self.reserved_end = self
+            .reserved_end
+            .max(offset.saturating_add(C::LAYOUT.size()));
+        self.field::<C>(offset)?;
+        // SAFETY: The child and all its references passed validation. The parent
+        // is intentionally unavailable for conversion until its own check succeeds.
+        Ok(unsafe { C::view_unchecked(self.reader.bytes(), offset) })
+    }
+
     /// Reads a checked scalar representation for a codec's tag or length.
     ///
     /// # Errors

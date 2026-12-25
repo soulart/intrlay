@@ -29,7 +29,7 @@ pub struct NativeField {
 /// the original writer and absolute buffer offsets.
 pub fn write_header(
     model: &Model<'_>,
-    layout: &TokenStream,
+    codec: &TokenStream,
     native_fields: impl IntoIterator<Item = NativeField>,
     fields: &TokenStream,
 ) -> TokenStream {
@@ -51,7 +51,7 @@ pub fn write_header(
     });
     quote! {
         if true #(&& #proofs)* {
-            let mut #header = #writer.fixed_header(#offset, #layout);
+            let mut #header = #writer.fixed_header::<#codec>(#offset);
             // SAFETY: Every field's NATIVE_LAYOUT proof guarantees initialized
             // native bytes matching its encoding, without ownership or padding.
             unsafe { #(#copies)* }

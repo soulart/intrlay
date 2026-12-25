@@ -60,10 +60,11 @@ pub fn expand(model: &Model<'_>, data: &DataEnum) -> syn::Result<TokenStream> {
             "native_layout proofs require a struct",
         ));
     }
-    if model.options.transparent || model.options.remote.is_some() || model.options.from.is_some() {
+    if model.options.transparent || model.options.from.is_some() || model.options.validate.is_some()
+    {
         return Err(syn::Error::new_spanned(
             &model.input.ident,
-            "transparent and remote adapters require a struct",
+            "transparent, from and validate require a struct",
         ));
     }
     let mut variants = Vec::with_capacity(data.variants.len());
@@ -133,12 +134,13 @@ pub fn expand(model: &Model<'_>, data: &DataEnum) -> syn::Result<TokenStream> {
     let (tag_check, layout_validation) = if generics.params.is_empty() {
         (quote!(const _: () = { #validation };), TokenStream::new())
     } else {
-        let source = &model.source;
+        let codec = &model.input.ident;
+        let types = view::type_arguments(&generics);
         let runtime = &model.runtime;
         for variant in &mut variants {
             let tag = &variant.tag;
             variant.tag = quote!(const {
-                let _ = <#source as #runtime::Intrlay>::LAYOUT;
+                let _ = <#codec #types as #runtime::Intrlay>::LAYOUT;
                 #tag
             });
         }
@@ -176,6 +178,8 @@ fn input(
         });
     }
     let runtime = &model.runtime;
+    let codec = &model.input.ident;
+    let codec_types = view::type_arguments(generics);
     let parameters = input_parameters(model, fields, variants);
     let source_generics = crate::input::generics(model, fields, &parameters);
     let (implementation, _, predicates) = source_generics.split_for_impl();
@@ -244,7 +248,7 @@ fn input(
                 // SAFETY: Tags and payload offsets are identical to the owned codec;
                 // inactive bytes are initialized by the construction path.
                 #[automatically_derived]
-                unsafe impl #implementation #runtime::EncodeSource<#source> for #name #input_types #predicates {
+                unsafe impl #implementation #runtime::EncodeSource<#codec #codec_types> for #name #input_types #predicates {
                     #[inline]
                     fn measure(&self, #cursor: &mut #runtime::SizeCursor) -> ::core::result::Result<(), #runtime::EncodeError> {
                         match self { #(#measure,)* #marker_arm }
@@ -457,20 +461,11 @@ fn codec(
     let decode = decode_arms(model, variants, &payload_offset, constructor, false);
     let checked_methods = checked_codec(model, variants, &payload_offset, constructor);
     let metadata = metadata(model, variants);
-    let has_payload = variants
+    let codecs: Vec<_> = variants
         .iter()
         .flat_map(|variant| &variant.fields)
-        .map(|field| {
-            let codec = &field.codec;
-            quote!(<#codec as #runtime::Intrlay>::HAS_PAYLOAD)
-        });
-    let in_place = variants
-        .iter()
-        .flat_map(|variant| &variant.fields)
-        .map(|field| {
-            let codec = &field.codec;
-            quote!(<#codec as #runtime::Intrlay>::IN_PLACE_WRITE)
-        });
+        .map(|field| &field.codec)
+        .collect();
     quote! {
         #[automatically_derived]
         impl #implementation #runtime::schema::Describe for #ident #types #predicates {
@@ -481,8 +476,9 @@ fn codec(
             type Value = #source;
             type View<'__intrlay> = #view_name<&'__intrlay [::core::primitive::u8], #(#args),*>;
             type ViewMut<'__intrlay> = #view_name<&'__intrlay mut [::core::primitive::u8], #(#args),*>;
-            const HAS_PAYLOAD: ::core::primitive::bool = false #(|| #has_payload)*;
-            const IN_PLACE_WRITE: ::core::primitive::bool = true #(&& #in_place)*;
+            const VALIDATE_AFTER_COPY: ::core::primitive::bool = false #(|| <#codecs as #runtime::Intrlay>::VALIDATE_AFTER_COPY)*;
+            const HAS_PAYLOAD: ::core::primitive::bool = false #(|| <#codecs as #runtime::Intrlay>::HAS_PAYLOAD)*;
+            const IN_PLACE_WRITE: ::core::primitive::bool = true #(&& <#codecs as #runtime::Intrlay>::IN_PLACE_WRITE)*;
             const LAYOUT: #runtime::layout::Layout = {
                 #validation
                 #runtime::layout::record(&[
@@ -539,6 +535,7 @@ fn checked_codec(
         quote!(#validated_tag if #validated_tag == #tag => { #(#fields)* },)
     });
     quote! {
+            const FORWARDS_VALIDATION: ::core::primitive::bool = true;
             fn validate_fields(#validator: &mut #runtime::Validator<'_>, #offset: ::core::primitive::usize) -> ::core::result::Result<(), #runtime::DecodeError> {
                 match ::core::primitive::u32::from_le_bytes(#validator.read(#offset)?) {
                     #(#validate_arms)*

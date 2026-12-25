@@ -188,7 +188,8 @@ let native = <Drawing as intrlay::Intrlay>::decode(received.as_bytes(), 0)?;
 ```
 
 `decode` returns `Result<NativeValue, DecodeError>` and reconstructs the owned
-value in one checked traversal. It allocates native strings and collections.
+value, allocating native strings and collections. An adapter's validation
+hook runs before its native value is constructed.
 View validation neither copies payloads nor allocates a visited set.
 
 Fixed headers whose every bit pattern is valid can be checked as one region,

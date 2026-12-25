@@ -18,6 +18,10 @@ struct Adapter<std::shared_ptr<T>> {
     static const std::shared_ptr<T>& source(const std::shared_ptr<T>& value) noexcept {
         return value;
     }
+
+    static std::shared_ptr<T> from(schema_type value) {
+        return std::shared_ptr<T>(std::move(value));
+    }
 };
 
 } // namespace intrlay

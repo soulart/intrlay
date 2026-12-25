@@ -141,13 +141,41 @@ pub fn generate(
                 plan.writes_all_bytes(id)
             )?;
         }
-        writeln!(
-            output,
-            " {{\n    static constexpr bool zeroable = {};\n}};",
-            plan.zeroable(id)
-        )?;
+        descriptor_body(output, plan, id)?;
     }
     writeln!(output, "}} // namespace detail\n")?;
+    Ok(())
+}
+
+fn descriptor_body(output: &mut String, plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
+    writeln!(
+        output,
+        " {{\n    static constexpr bool zeroable = {};",
+        plan.zeroable(id)
+    )?;
+    if let Kind::Record(fields) = &plan.nodes[id].kind
+        && !fields.is_empty()
+    {
+        record_constructor(output, fields)?;
+    }
+    writeln!(output, "}};")?;
+    Ok(())
+}
+
+/// A native aggregate can contain members with no default constructor. C++20
+/// designated initialization ties each decoded field to its source spelling.
+fn record_constructor(output: &mut String, fields: &[Field]) -> Result<(), GenerateError> {
+    writeln!(output, "\n    template<class T, class Reader>")?;
+    writeln!(output, "    static T construct(const Reader& reader)")?;
+    writeln!(output, "        INTRLAY_DETAIL_RETURNS(T{{")?;
+    for (index, field) in fields.iter().enumerate() {
+        writeln!(
+            output,
+            "            .{} = reader.template get<{index}>(),",
+            source_member(field)
+        )?;
+    }
+    writeln!(output, "        }})")?;
     Ok(())
 }
 

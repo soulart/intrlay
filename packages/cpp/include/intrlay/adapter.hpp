@@ -1,4 +1,5 @@
 #pragma once
+#include "expected.hpp"
 #include <concepts>
 #include <type_traits>
 #include <utility>
@@ -10,13 +11,17 @@ namespace intrlay {
 /// borrow the original value, or return a small value/proxy; it must remain
 /// stable through measurement and writing and must not alias destination bytes.
 /// Containers in schema_type recursively use their elements' adapters.
+/// For native reconstruction, from(schema_type) returns T. An optional
+/// validate(read_only_view) returns Expected<void, DecodeError> before reconstruction.
+/// The same valid input must always produce a representable native value.
 template<class T>
 struct Adapter {
     using schema_type = T;
 
-    /// Allows native-copy proofs to inspect the original object. A specialization
-    /// may opt in only if source returns that exact, unchanged object by reference.
-    /// Size, field offsets, padding, and scalar layouts are still checked separately.
+    /// Permit byte copies in both directions. source must return the unchanged
+    /// original object as const T&, and copying a valid encoding into T must be
+    /// equivalent to calling from. Checked decoding still runs validate.
+    /// Size, offsets, padding and nested layouts are checked separately.
     static constexpr bool preserves_native_layout = true;
 
     template<class V>
@@ -83,6 +88,8 @@ struct AdapterSource<T, Seen...> {
     }();
 };
 
+// This opt-in covers both directions. Separate encode and decode proofs could
+// allow bulk writes when source returns the original object but from normalizes it.
 template<class T>
 inline constexpr bool adapter_preserves_native_layout = [] {
     using Value = std::remove_cvref_t<T>;
@@ -122,6 +129,15 @@ decltype(auto) with_adapter_source(const T& value, Consume&& consume) {
 #define INTRLAY_DETAIL_FIELDS(member, ...) \
     ::std::remove_cvref_t<decltype(source_type::member)> member; \
     __VA_OPT__(INTRLAY_DETAIL_FIELDS_AGAIN INTRLAY_DETAIL_PARENS (__VA_ARGS__))
+#define INTRLAY_DETAIL_RESTORE_AGAIN() INTRLAY_DETAIL_RESTORE
+#define INTRLAY_DETAIL_RESTORE(member, ...) \
+    result.member = ::std::move(fields.member); \
+    __VA_OPT__(INTRLAY_DETAIL_RESTORE_AGAIN INTRLAY_DETAIL_PARENS (__VA_ARGS__))
+#define INTRLAY_DETAIL_ASSIGNABLE_AGAIN() INTRLAY_DETAIL_ASSIGNABLE
+#define INTRLAY_DETAIL_ASSIGNABLE(member, ...) \
+    requires ::std::is_member_object_pointer_v<decltype(&Target::member)>; \
+    result.member = ::std::move(fields.member); \
+    __VA_OPT__(INTRLAY_DETAIL_ASSIGNABLE_AGAIN INTRLAY_DETAIL_PARENS (__VA_ARGS__))
 
 /// Defines Adapter<Native> at global namespace scope using public field names.
 /// SchemaName names the generated record; listed fields determine wire order.
@@ -137,5 +153,14 @@ decltype(auto) with_adapter_source(const T& value, Consume&& consume) {
         using schema_type = SchemaName; \
         static constexpr bool preserves_native_layout = true; \
         static constexpr const source_type& source(const source_type& value) noexcept { return value; } \
+        template<class Target = source_type> \
+            requires (::std::same_as<Target, source_type> && ::std::default_initializable<Target> \
+                __VA_OPT__(&& requires(Target& result, schema_type& fields) { \
+                    INTRLAY_DETAIL_EXPAND64(INTRLAY_DETAIL_ASSIGNABLE(__VA_ARGS__)) })) \
+        static source_type from([[maybe_unused]] schema_type fields) { \
+            Target result{}; \
+            __VA_OPT__(INTRLAY_DETAIL_EXPAND64(INTRLAY_DETAIL_RESTORE(__VA_ARGS__))) \
+            return result; \
+        } \
     }
 #endif

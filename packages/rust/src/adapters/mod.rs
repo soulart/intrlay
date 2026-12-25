@@ -10,6 +10,26 @@
 mod shared;
 pub use shared::{Arc, Rc};
 
+mod numeric;
+mod scalar;
+pub use numeric::{
+    NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroIsize, NonZeroU8, NonZeroU16, NonZeroU32,
+    NonZeroU64, NonZeroUsize, Reverse, Saturating, Wrapping,
+};
+
+#[cfg(feature = "derive")]
+mod duration;
+#[cfg(feature = "derive")]
+pub use duration::{
+    Duration, DurationFields, DurationInput, DurationMicros, DurationMillis, DurationNanos,
+    DurationSeconds, DurationSecondsF64, DurationView,
+};
+
+#[cfg(feature = "derive")]
+mod net;
+#[cfg(feature = "derive")]
+pub use net::*;
+
 #[cfg(any(feature = "glam-0-33", feature = "glam-0-34"))]
 #[path = "glam/size.rs"]
 mod glam_size;

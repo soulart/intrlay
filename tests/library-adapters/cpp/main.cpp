@@ -1,6 +1,13 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#if defined(_MSC_VER)
+// MSVC's std::variant pads its discriminant for over-aligned GLM alternatives.
+#pragma warning(push)
+#pragma warning(disable: 4324)
+#include <variant>
+#pragma warning(pop)
+#endif
 #include "schema.hpp"
 #include "bindings.hpp"
 #include <cassert>
@@ -106,18 +113,27 @@ int main() {
     assert(rotation.precise().x() == 5 && rotation.precise().w() == 8);
     assert(rotation.dual().real().y() == 2 && rotation.dual().dual().z() == 11);
     assert(rotation.precise_dual().dual().w() == 16);
+    auto restored = intrlay::decode<Quaternions, wire::QuaternionsView>(rotations.bytes());
+    assert(restored && restored->rotation == value.rotation && restored->precise == value.precise);
+    assert(restored->dual.real == value.dual.real && restored->dual.dual == value.dual.dual);
+    assert(restored->precise_dual.dual == value.precise_dual.dual);
 #if GLM_CONFIG_ALIGNED_GENTYPES == GLM_ENABLE
     AlignedQuaternions aligned_value{value.rotation, value.precise, value.dual, value.precise_dual};
     auto aligned_rotations = wire::AlignedQuaternionsView::create(aligned_value);
     auto aligned_rotation = aligned_rotations.view_unchecked();
     assert(aligned_rotation.aligned().x() == 1 && aligned_rotation.aligned_precise().w() == 8);
     assert(aligned_rotation.aligned_dual().dual().z() == 11 && aligned_rotation.aligned_precise_dual().dual().w() == 16);
+    auto restored_aligned = intrlay::decode<AlignedQuaternions, wire::AlignedQuaternionsView>(aligned_rotations.bytes());
+    assert(restored_aligned && restored_aligned->aligned_dual.dual == aligned_value.aligned_dual.dual);
 #endif
     Nested nested{{glm::mat3(1), glm::mat3(2)}, value.rotation, {{3, 4, 5}, {6, 7, 8}}};
     auto data = wire::NestedView::create(nested);
     assert(data.view_unchecked().transforms().get(1).get(2).z() == 2);
     assert(data.view_unchecked().rotation()->x() == 1);
     assert(data.view_unchecked().positions().get(1).y() == 7);
+    auto restored_nested = intrlay::decode<Nested, wire::NestedView>(data.bytes());
+    assert(restored_nested && restored_nested->transforms == nested.transforms);
+    assert(restored_nested->rotation == nested.rotation && restored_nested->positions == nested.positions);
     assert(wire::GlmVec3View::create(glm::vec<3, float, glm::packed_lowp>(9, 10, 11)).view_unchecked().z() == 11);
     assert(wire::GlmVec3View::create(glm::vec<3, float, glm::packed_mediump>(9, 10, 11)).view_unchecked().y() == 10);
 }

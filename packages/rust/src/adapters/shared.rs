@@ -37,6 +37,7 @@ macro_rules! shared_owner {
         // SAFETY: Box<C> defines the representation. The pointee is encoded anew
         // on every visit and decoded into a fresh owner, never a shared wire reference.
         unsafe impl<C: Intrlay> Intrlay for $codec<C> {
+            const FORWARDS_VALIDATION: bool = true;
             type Value = $owner<C::Value>;
             type View<'a> = C::View<'a>;
             type ViewMut<'a> = C::ViewMut<'a>;

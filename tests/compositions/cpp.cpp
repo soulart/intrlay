@@ -97,6 +97,10 @@ int main() {
     static_assert(std::same_as<TupleRootInput, std::tuple<std::uint32_t, std::string>>);
     auto tuple_root = TupleRootView::create(std::tuple{17u, std::string_view("borrowed")});
     assert(tuple_root.view_unchecked().field_1() == "borrowed");
+    auto pair = intrlay::decode<TupleRootInput, TupleRootView>(tuple_root.bytes());
+    assert(pair && std::get<0>(*pair) == 17 && std::get<1>(*pair) == "borrowed");
+    static_assert(!intrlay::DecodeTargetFor<std::tuple<std::uint32_t>, TupleRootView>);
+    static_assert(!intrlay::DecodeTargetFor<std::tuple<std::uint32_t, const std::string&>, TupleRootView>);
     using Pair = std::tuple<std::uint32_t, std::string_view>;
     using Single = std::tuple<std::uint32_t>;
     using TupleVariantSource = std::variant<std::tuple<Pair>, std::tuple<Single>>;

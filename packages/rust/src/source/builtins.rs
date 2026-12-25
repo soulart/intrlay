@@ -80,10 +80,7 @@ fn write_elements<C: Intrlay, S: EncodeSource<C>>(
     if S::NATIVE_LAYOUT {
         // SAFETY: S proves its own layout, size, byte order, and full initialization.
         // A slice stores these native elements contiguously, with no additional gaps.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))
-        };
-        writer.write(offset, bytes);
+        unsafe { writer.write_native::<C, _>(offset, values) };
     } else {
         for (index, value) in values.iter().enumerate() {
             value.write(writer, offset + index * C::LAYOUT.size())?;

@@ -9,9 +9,12 @@ use std::{
 
 use intrlay_layout::Layout;
 
-/// A construction error; these checks do not validate incoming payload objects.
+/// A construction error, including a rejected adapter representation.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EncodeError {
+    /// An input cannot be represented or failed the adapter's validation.
+    InvalidValue(crate::DecodeError),
     /// The value exceeds the supported single-buffer size or a `u32` count.
     SizeOverflow,
     /// The supplied storage cannot hold the complete measured value.
@@ -45,6 +48,7 @@ pub enum EncodeError {
 impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidValue(error) => write!(f, "invalid adapter input: {error}"),
             Self::SizeOverflow => f.write_str("value exceeds Intrlay's u32 buffer limits"),
             Self::BufferTooSmall {
                 required,
@@ -68,7 +72,14 @@ impl fmt::Display for EncodeError {
         }
     }
 }
-impl Error for EncodeError {}
+impl Error for EncodeError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidValue(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Exact allocation requirements after measuring a complete value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +281,7 @@ unsafe impl Sync for OwnedBuffer {}
 pub struct Writer<'a> {
     bytes: &'a mut [MaybeUninit<u8>],
     cursor: SizeCursor,
+    validate: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -291,16 +303,25 @@ impl<'a> Writer<'a> {
         Ok(Self {
             bytes,
             cursor: SizeCursor::new(root)?,
+            validate: false,
         })
     }
 
-    /// Checks construction against the layout measured before allocation.
-    pub(crate) fn finish(self, measured: BufferLayout) -> Result<(), EncodeError> {
+    /// Defer adapter checks until all fields, payloads and padding are initialized.
+    /// A nested writer cannot safely expose the partially written buffer as bytes.
+    #[doc(hidden)]
+    #[inline]
+    pub fn require_validation(&mut self) {
+        self.validate = true;
+    }
+
+    /// Checks the layout and reports whether the completed encoding needs validation.
+    pub(crate) fn finish(self, measured: BufferLayout) -> Result<bool, EncodeError> {
         let written = self.cursor.finish();
         if written != measured {
             return Err(EncodeError::LayoutChanged { measured, written });
         }
-        Ok(())
+        Ok(self.validate)
     }
 
     /// Reserves a payload region without reallocating the underlying storage.
@@ -329,10 +350,31 @@ impl<'a> Writer<'a> {
     /// Panics if the requested header is outside this writer's storage.
     #[doc(hidden)]
     #[inline]
-    pub fn fixed_header(&mut self, offset: usize, layout: Layout) -> FixedHeader<'_> {
-        FixedHeader {
-            bytes: &mut self.bytes[offset..][..layout.size()],
+    pub fn fixed_header<C: crate::Intrlay>(&mut self, offset: usize) -> FixedHeader<'_> {
+        if C::VALIDATE_AFTER_COPY {
+            self.require_validation();
         }
+        FixedHeader {
+            bytes: &mut self.bytes[offset..][..C::LAYOUT.size()],
+        }
+    }
+
+    /// Copies one native value or a contiguous slice of native elements.
+    ///
+    /// # Safety
+    /// Every byte must be initialized and match the fixed encoding of `C` or
+    /// consecutive encodings of `C`, as proven by the codec or input layout.
+    #[doc(hidden)]
+    #[inline]
+    pub unsafe fn write_native<C: crate::Intrlay, T: ?Sized>(&mut self, offset: usize, value: &T) {
+        if C::VALIDATE_AFTER_COPY {
+            self.require_validation();
+        }
+        // SAFETY: The caller guarantees initialized, byte-identical native storage.
+        let bytes = unsafe {
+            slice::from_raw_parts(std::ptr::from_ref(value).cast::<u8>(), size_of_val(value))
+        };
+        self.write(offset, bytes);
     }
 
     /// Copies initialized bytes into a fixed location.

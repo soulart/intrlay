@@ -35,6 +35,9 @@ struct Adapter<glm::tdualquat<T, Q>> {
     using schema_type = typename detail::GlmDualQuaternionSchema<T, detail::glm_aligned<Q>>::type;
     static constexpr bool preserves_native_layout = true;
     static constexpr const glm::tdualquat<T, Q>& source(const glm::tdualquat<T, Q>& value) noexcept { return value; }
+    static constexpr glm::tdualquat<T, Q> from(const schema_type& value) noexcept {
+        return {value.real, value.dual};
+    }
 };
 
 } // namespace intrlay

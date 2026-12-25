@@ -342,6 +342,10 @@ int main(int argc, char** argv) {
     auto names = generated::NamesView::create(native_names);
     auto reordered = generated::ChildView::create(ReorderedChild{17, 13});
     assert(reordered.view_unchecked().value() == 13 && reordered.view_unchecked().marker() == 17);
+    auto restored = intrlay::decode<ReorderedChild, generated::ChildView>(reordered.bytes());
+    assert(restored && restored->marker == 17 && restored->value == 13);
+    auto trusted = intrlay::decode_unchecked<ReorderedChild, generated::ChildView>(reordered.bytes());
+    assert(trusted.marker == 17 && trusted.value == 13);
     auto padded_child = generated::ChildView::create(PaddedChild{19, 0xff, 23});
     assert(padded_child.view_unchecked().value() == 19 && padded_child.view_unchecked().marker() == 23);
     auto names_copy = generated::NamesView::create(generated_names);

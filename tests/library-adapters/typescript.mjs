@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SampleView } from "../../target/library-adapters/bindings.js";
+import { ConnectionView, SampleView } from "../../target/library-adapters/bindings.js";
+
+const connection = new ConnectionView(new Uint8Array(readFileSync("target/library-adapters/connection.bin")));
+assert.deepEqual([...connection.localIp.v4Octets], [127, 0, 0, 1]);
+assert.equal(connection.peer.v6Address.port, 443);
+assert.equal(connection.peer.v6Address.scopeId, 2);
+assert.equal(connection.elapsed.secs, 3n);
+assert.equal(connection.elapsed.nanos, 123);
+assert.equal(connection.timeoutMs, 1234n);
+assert.deepEqual(connection.ids, new Uint32Array([1, 0xffffffff]));
 
 const bytes = new Uint8Array(readFileSync("target/library-adapters/sample.bin"));
 const view = new SampleView(bytes);

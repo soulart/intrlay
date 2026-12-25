@@ -270,6 +270,7 @@ unsafe impl Intrlay for String {
 
 // SAFETY: Elements are reserved contiguously before their payloads and decoded by their codecs.
 unsafe impl<C: Intrlay> Intrlay for Vec<C> {
+    const FORWARDS_VALIDATION: bool = true;
     fn validate_fields(
         validator: &mut crate::Validator<'_>,
         offset: usize,
@@ -381,10 +382,7 @@ pub(crate) fn write_sequence<C: Intrlay>(
     if C::NATIVE_LAYOUT {
         // SAFETY: C guarantees that each native element has fully initialized,
         // byte-identical storage. A slice adds no gaps between those elements.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))
-        };
-        writer.write(target, bytes);
+        unsafe { writer.write_native::<C, _>(target, values) };
     } else {
         for (index, value) in values.iter().enumerate() {
             C::write(value, writer, target + index * C::LAYOUT.size())?;
@@ -395,6 +393,7 @@ pub(crate) fn write_sequence<C: Intrlay>(
 
 // SAFETY: Inline arrays reserve a fixed stride and delegate payload validity to each codec.
 unsafe impl<C: Intrlay, const N: usize> Intrlay for [C; N] {
+    const FORWARDS_VALIDATION: bool = true;
     const ALL_BITS_VALID: bool = N == 0 || C::ALL_BITS_VALID;
     const FIXED_DECODE_DEPTH: Option<usize> =
         if N == 0 || (Self::NATIVE_LAYOUT && Self::ALL_BITS_VALID) {
@@ -416,6 +415,7 @@ unsafe impl<C: Intrlay, const N: usize> Intrlay for [C; N] {
     type ViewMut<'a> = SequenceMut<'a, C>;
     const LAYOUT: Layout = C::LAYOUT.array(N);
     const NATIVE_LAYOUT: bool = C::NATIVE_LAYOUT;
+    const VALIDATE_AFTER_COPY: bool = N != 0 && C::VALIDATE_AFTER_COPY;
     const HAS_PAYLOAD: bool = N != 0 && C::HAS_PAYLOAD;
     const ZEROABLE: bool = N == 0 || C::ZEROABLE;
     const IN_PLACE_WRITE: bool = N == 0 || C::IN_PLACE_WRITE;
@@ -441,7 +441,7 @@ unsafe impl<C: Intrlay, const N: usize> Intrlay for [C; N] {
         if Self::NATIVE_LAYOUT {
             // SAFETY: Native array elements are contiguous, fully initialized,
             // and byte-identical to their encoding, including nested arrays.
-            unsafe { crate::__private::write_native(value, writer, offset) };
+            unsafe { writer.write_native::<Self, _>(offset, value) };
         } else {
             for (index, element) in value.iter().enumerate() {
                 C::write(element, writer, offset + index * C::LAYOUT.size())?;
@@ -476,6 +476,7 @@ unsafe impl<C: Intrlay, const N: usize> Intrlay for [C; N] {
 // SAFETY: Presence selects a valid inline value. Replacement exclusively rewrites
 // presence and fixed payloads; indirect allocation and reference offsets stay fixed.
 unsafe impl<C: Intrlay> Intrlay for Option<C> {
+    const FORWARDS_VALIDATION: bool = true;
     fn validate_fields(
         validator: &mut crate::Validator<'_>,
         offset: usize,
@@ -494,6 +495,7 @@ unsafe impl<C: Intrlay> Intrlay for Option<C> {
     type View<'a> = Option<C::View<'a>>;
     type ViewMut<'a> = Option<C::ViewMut<'a>>;
     const LAYOUT: Layout = Layout::tagged(Layout::new(1, 1), C::LAYOUT);
+    const VALIDATE_AFTER_COPY: bool = C::VALIDATE_AFTER_COPY;
     const HAS_PAYLOAD: bool = C::HAS_PAYLOAD;
     const IN_PLACE_WRITE: bool = C::IN_PLACE_WRITE;
     fn measure(value: &Self::Value, cursor: &mut SizeCursor) -> Result<(), EncodeError> {
@@ -572,6 +574,7 @@ unsafe impl<C: Intrlay> Intrlay for Option<C> {
 
 // SAFETY: Box stores one forward reference to an independently reserved, valid value.
 unsafe impl<C: Intrlay> Intrlay for Box<C> {
+    const FORWARDS_VALIDATION: bool = true;
     fn validate_fields(
         validator: &mut crate::Validator<'_>,
         offset: usize,

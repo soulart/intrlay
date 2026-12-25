@@ -3,13 +3,25 @@
 #include <fstream>
 #include <iterator>
 
-int main() {
-    namespace wire = intrlay_generated::library_adapters;
-    std::ifstream file("target/library-adapters/sample.bin", std::ios::binary);
+static std::vector<std::byte> read_file(const char* path) {
+    std::ifstream file(path, std::ios::binary);
     assert(file);
     std::vector<char> input{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     std::vector<std::byte> bytes(input.size());
     std::memcpy(bytes.data(), input.data(), input.size());
+    return bytes;
+}
+
+int main() {
+    namespace wire = intrlay_generated::library_adapters;
+    const auto connection = read_file("target/library-adapters/connection.bin");
+    auto endpoint = wire::ConnectionViewReadOnly::from_bytes(connection);
+    assert(endpoint && endpoint->timeout_ms() == 1234 && endpoint->elapsed().nanos() == 123);
+    auto peer = endpoint->peer().v6_address();
+    assert(peer && peer->port() == 443 && peer->scope_id() == 2);
+    assert(endpoint->ids().get(1) == 0xffffffff);
+
+    auto bytes = read_file("target/library-adapters/sample.bin");
     auto checked = wire::SampleView::from_bytes(bytes);
     assert(checked);
     assert(checked->bounds().min().y() == -2 && checked->bounds().max().z() == 6);

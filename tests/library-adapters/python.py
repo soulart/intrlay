@@ -3,7 +3,13 @@ from array import array
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "target/library-adapters"))
-from bindings import SampleView
+from bindings import ConnectionView, SampleView
+
+connection = ConnectionView(Path("target/library-adapters/connection.bin").read_bytes())
+peer = connection.peer.v6_address
+assert peer is not None and peer.scope_id == 2 and peer.port == 443
+assert connection.elapsed.nanos == 123 and connection.timeout_ms == 1234
+assert list(connection.ids) == [1, 0xffffffff]
 
 data = Path("target/library-adapters/sample.bin").read_bytes()
 view = SampleView(data)

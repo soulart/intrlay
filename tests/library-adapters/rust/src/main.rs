@@ -16,5 +16,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         intrlay::create::<bindings::Sample>(&sample)?.as_ref(),
         bytes
     );
+
+    let bytes = std::fs::read("target/library-adapters/connection.bin")?;
+    let connection = bindings::Connection::decode(&bytes, 0)?;
+    let bindings::SocketAddr::V6 { address } = &connection.peer else {
+        return Err("expected an IPv6 socket address".into());
+    };
+    assert_eq!(address.ip, std::net::Ipv6Addr::LOCALHOST.octets());
+    assert_eq!(
+        (address.port, address.flowinfo, address.scope_id),
+        (443, 7, 2)
+    );
+    assert_eq!(connection.timeout_ms, 1234);
+    assert_eq!(connection.ids, [1, u32::MAX]);
+    assert_eq!(
+        intrlay::create::<bindings::Connection>(&connection)?.as_ref(),
+        bytes
+    );
     Ok(())
 }

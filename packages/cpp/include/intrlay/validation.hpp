@@ -112,6 +112,7 @@ namespace detail {
 /// View construction is delayed until its type and descriptor are complete.
 template<class View, ValidatableDescriptor Descriptor>
 struct CheckedViewFactory {
+    using descriptor_type = Descriptor;
     template<BufferByte Byte>
         requires std::constructible_from<View, std::span<Byte>, std::size_t, Unchecked>
     static Expected<View, ViewError> from_parts(std::span<Byte> bytes, std::size_t offset) noexcept {

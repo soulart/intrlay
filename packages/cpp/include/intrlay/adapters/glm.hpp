@@ -106,6 +106,12 @@ struct Adapter<glm::vec<L, T, Q>> {
     using schema_type = typename detail::GlmVectorSchema<L, typename detail::GlmScalar<T>::type, detail::glm_aligned<Q>>::type;
     static constexpr bool preserves_native_layout = true;
     static constexpr const glm::vec<L, T, Q>& source(const glm::vec<L, T, Q>& value) noexcept { return value; }
+    static constexpr glm::vec<L, T, Q> from(const schema_type& value) noexcept {
+        if constexpr (L == 1) return glm::vec<L, T, Q>(value.x);
+        else if constexpr (L == 2) return {value.x, value.y};
+        else if constexpr (L == 3) return {value.x, value.y, value.z};
+        else return {value.x, value.y, value.z, value.w};
+    }
 };
 
 /// Matrices are fixed arrays of columns. The range borrows the original columns;
@@ -118,6 +124,12 @@ struct Adapter<glm::mat<C, R, T, Q>> {
         return std::views::iota(glm::length_t{0}, C)
             | std::views::transform([&value](glm::length_t column) -> const auto& { return value[column]; });
     }
+    static constexpr glm::mat<C, R, T, Q> from(const schema_type& value) noexcept {
+        glm::mat<C, R, T, Q> result;
+        for (glm::length_t column = 0; column < C; ++column)
+            result[column] = value[static_cast<std::size_t>(column)];
+        return result;
+    }
 };
 
 /// Quaternions always encode x, y, z, w, independently of GLM's native storage
@@ -128,6 +140,14 @@ struct Adapter<glm::qua<T, Q>> {
     using schema_type = typename detail::GlmQuaternionSchema<T, detail::glm_aligned<Q>>::type;
     static constexpr bool preserves_native_layout = true;
     static constexpr const glm::qua<T, Q>& source(const glm::qua<T, Q>& value) noexcept { return value; }
+    static constexpr glm::qua<T, Q> from(const schema_type& value) noexcept {
+        glm::qua<T, Q> result;
+        result.x = value.x;
+        result.y = value.y;
+        result.z = value.z;
+        result.w = value.w;
+        return result;
+    }
 };
 
 } // namespace intrlay

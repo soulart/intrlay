@@ -6,6 +6,11 @@ import '../../target/library-adapters/sample-data.dart';
 void check(bool value) { if (!value) throw StateError('library adapter mismatch'); }
 
 void main() {
+  final connection = ConnectionView(Uint8List.fromList(connectionBytes));
+  check(connection.peer.v6Address?.scopeId == 2 && connection.localIp.v4Octets?[0] == 127);
+  check(connection.elapsed.nanos == 123 && connection.timeoutMs == 1234);
+  check(connection.ids[1] == 0xffffffff);
+
   final view = SampleView(Uint8List.fromList(sampleBytes));
   check(view.boundsMinY == -2 && view.boundsMaxZ == 6);
   check(view.points.length == 8 && view.points[3] == 0 && view.points[4] == 10);

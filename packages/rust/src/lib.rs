@@ -61,18 +61,6 @@ pub type Map<C> = Vec<C>;
 pub mod __private {
     pub use crate::decode::fixed_decode_depth;
 
-    /// Copies an initialized, byte-identical native value into its encoded header.
-    ///
-    /// # Safety
-    /// `T` must satisfy the complete `Intrlay::NATIVE_LAYOUT` contract.
-    pub unsafe fn write_native<T>(value: &T, writer: &mut crate::Writer<'_>, offset: usize) {
-        // SAFETY: The caller guarantees every native byte is initialized and matches the wire layout.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(std::ptr::from_ref(value).cast::<u8>(), size_of::<T>())
-        };
-        writer.write(offset, bytes);
-    }
-
     /// Materializes a byte-identical native value without requiring aligned input.
     ///
     /// # Safety

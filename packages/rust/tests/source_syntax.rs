@@ -266,6 +266,46 @@ struct RecordAdapter<T> {
 #[intrlay(remote = external::Tuple<T, N>)]
 struct TupleAdapter<T, const N: usize>([T; N]);
 
+#[allow(dead_code, reason = "Adapter variants describe the external type")]
+#[derive(Intrlay)]
+#[intrlay(remote = Result<T, u32>)]
+enum Outcome<T> {
+    #[intrlay(tag = 7)]
+    Ok(T),
+    Err(u32),
+}
+
+#[allow(dead_code, reason = "Adapter variants describe the external type")]
+#[derive(Intrlay)]
+#[intrlay(remote = std::cmp::Ordering)]
+enum Order {
+    Less,
+    Equal,
+    Greater,
+}
+
+#[test]
+fn remote_enums_match_native_variants_and_use_schema_tags() -> Result<(), Box<dyn std::error::Error>>
+{
+    let borrowed = OutcomeInput::<String, &str, u32>::Ok("ready");
+    let view = OutcomeView::create_from(&borrowed)?;
+    assert_eq!(&view.as_bytes()[..4], &7_u32.to_le_bytes());
+    assert!(matches!(view.variant(), OutcomeVariantView::Ok("ready")));
+    let result: Result<String, u32> = view.into();
+    assert_eq!(result, Ok("ready".into()));
+
+    let failed = Err::<String, u32>(5);
+    let view = OutcomeView::create(&failed)?;
+    assert_eq!(Outcome::<String>::decode(view.as_bytes(), 0)?, failed);
+    assert_eq!(&view.as_bytes()[..4], &8_u32.to_le_bytes());
+
+    let order: OrderInput = std::cmp::Ordering::Less;
+    let view = OrderView::create_from(&order)?;
+    assert_eq!(view.as_bytes(), &0_u32.to_le_bytes());
+    assert_eq!(view.variant(), order);
+    Ok(())
+}
+
 #[test]
 fn generic_remote_paths_work_as_record_and_tuple_constructors()
 -> Result<(), Box<dyn std::error::Error>> {

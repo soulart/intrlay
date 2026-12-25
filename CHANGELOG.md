@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.10]
+
+- Add Rust adapters for `Duration`, numeric wrappers, IP addresses, and socket
+  addresses. Store durations losslessly as seconds and nanoseconds, or choose
+  a scalar unit and precision.
+- Support Rust remote enums and `validate` hooks on remote structs. Checked
+  reads, encoding, and fixed-size replacement enforce adapter constraints,
+  including those on nested values copied in bulk.
+- Add C++ adapters for `std::chrono::duration`, `std::byte`, `std::complex`,
+  `std::pair`, and `std::bitset`.
+- Reconstruct native C++ values with `intrlay::decode<T, View>`. Adapters can
+  define `from` and `validate`. Checked views and decoding validate nested
+  adapters before exposing a view or constructing a native value.
+- Pin internal Rust dependencies to the same release so the derive macros
+  and runtime stay in sync.
+
+Regenerate C++ bindings with the matching runtime. For custom C++ adapters,
+set `preserves_native_layout = true` only when byte copies are equivalent to
+both `source` and `from`. Existing wire layouts are unchanged.
+
 ## [0.1.9]
 
 - TypeScript, Python, and Dart now generate numeric views and use the same

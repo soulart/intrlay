@@ -71,8 +71,8 @@ template<class T, std::size_t N> struct NativeArray<T[N]> : std::true_type {
     static constexpr auto length = N;
 };
 
-/// A descriptor may opt into copying native objects only after proving their
-/// representation. Unsupported inputs retain field-wise encoding.
+/// Encoding and reconstruction share the adapter contract and the descriptor's
+/// proof that the native and wire representations are identical.
 template<class Codec, class T>
 inline constexpr bool native_layout = [] {
     if constexpr (std::is_volatile_v<std::remove_reference_t<T>>) return false;
@@ -134,12 +134,20 @@ inline std::size_t array_bytes(std::size_t count, std::size_t stride) {
 }
 
 template<class T>
-    requires (std::is_trivially_copyable_v<T> && std::default_initializable<T>
+    requires (std::is_trivially_copyable_v<T> && !std::is_array_v<T>
         && std::same_as<T, std::remove_cv_t<T>>)
 T load(std::span<const std::byte> bytes, std::size_t offset) noexcept {
-    T value;
-    std::memcpy(&value, bytes.data() + offset, sizeof(T));
-    return value;
+    if constexpr (std::is_trivially_default_constructible_v<T> && std::is_trivially_copy_assignable_v<T>) {
+        // Copy directly into the result to avoid a second buffer for large arrays.
+        T value;
+        std::memcpy(std::addressof(value), bytes.data() + offset, sizeof(T));
+        return value;
+    } else {
+        // A record may have const members or require a user-defined constructor.
+        std::byte representation[sizeof(T)];
+        std::memcpy(representation, bytes.data() + offset, sizeof(T));
+        return std::bit_cast<T>(representation);
+    }
 }
 template<class T>
     requires std::is_trivially_copyable_v<T>

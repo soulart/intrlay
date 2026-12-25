@@ -121,11 +121,13 @@ pub(crate) fn check_versions(workspace: &Workspace, version: &str) -> Result<()>
     let dependencies = cargo["workspace"]["dependencies"]
         .as_table()
         .context("missing workspace dependencies")?;
+    let requirement = format!("={version}");
     for (name, dependency) in dependencies {
         if dependency.get("path").is_some() {
             ensure!(
-                dependency.get("version").and_then(toml::Value::as_str) == Some(version),
-                "workspace dependency {name} must use version {version}"
+                dependency.get("version").and_then(toml::Value::as_str)
+                    == Some(requirement.as_str()),
+                "workspace dependency {name} must use the exact requirement {requirement}"
             );
         }
     }

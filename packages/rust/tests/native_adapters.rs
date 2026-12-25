@@ -4,6 +4,76 @@ use std::{error::Error, hint::black_box};
 
 use intrlay::Intrlay;
 
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Score(u32);
+
+// SAFETY: Score stores exactly one initialized u32. Its range is checked separately.
+#[derive(Intrlay)]
+#[intrlay(remote = Score, validate = ScoreWire::check, unsafe(native_layout))]
+#[expect(dead_code, reason = "the mirror field describes the external type")]
+struct ScoreWire(u32);
+
+impl ScoreWire {
+    fn check(fields: &ScoreWireFields<'_>) -> Result<(), intrlay::DecodeError> {
+        if fields.field_0 <= 100 {
+            Ok(())
+        } else {
+            Err(intrlay::DecodeError::ValueOutOfRange {
+                offset: fields.byte_offset(),
+            })
+        }
+    }
+}
+
+#[derive(Intrlay)]
+#[repr(C)]
+struct Entry {
+    #[intrlay(with = ScoreWire)]
+    score: Score,
+}
+
+#[test]
+fn native_copies_preserve_validation_and_atomic_replacement() -> Result<(), Box<dyn Error>> {
+    use intrlay::{EncodeError, create, create_from, write_into};
+
+    assert_eq!(
+        black_box(Entry::NATIVE_LAYOUT),
+        cfg!(target_endian = "little")
+    );
+    let bad = Score(101);
+    let scores = [Score(100), bad];
+    let entries = vec![Entry { score: bad }];
+    for result in [
+        create::<ScoreWire>(&bad),
+        create::<[ScoreWire; 2]>(&scores),
+        create_from::<[ScoreWire; 2]>(&scores),
+        create::<Vec<ScoreWire>>(&scores.to_vec()),
+        create_from::<Vec<ScoreWire>>(scores.as_slice()),
+        create::<Vec<[ScoreWire; 2]>>(&vec![scores]),
+        create::<Entry>(&entries[0]),
+        create_from::<Entry>(&EntryInput { score: bad }),
+        create::<Vec<Entry>>(&entries),
+    ] {
+        assert!(matches!(result, Err(EncodeError::InvalidValue(_))));
+    }
+    let mut storage = create::<Vec<ScoreWire>>(&vec![Score(0), Score(100)])?;
+    assert!(matches!(
+        write_into::<Vec<ScoreWire>>(&scores.to_vec(), storage.as_mut()),
+        Err(EncodeError::InvalidValue(
+            intrlay::DecodeError::ValueOutOfRange { offset: 12 }
+        ))
+    ));
+
+    let mut entry = EntryView::create(&Entry { score: Score(42) })?;
+    assert!(matches!(
+        entry.replace(&entries[0]),
+        Err(EncodeError::InvalidValue(_))
+    ));
+    assert_eq!(entry.score().field_0(), 42);
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 struct External {

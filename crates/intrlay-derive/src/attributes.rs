@@ -17,6 +17,7 @@ pub struct Attributes {
     pub name: Option<String>,
     pub remote: Option<Type>,
     pub from: Option<Path>,
+    pub validate: Option<Path>,
     pub with: Option<Type>,
     pub getter: Option<Path>,
     pub tag: Option<Expr>,
@@ -113,6 +114,7 @@ impl Attributes {
                     "name" => options.name = Some(meta.value()?.parse::<LitStr>()?.value()),
                     "remote" => options.remote = Some(meta.value()?.parse()?),
                     "from" => options.from = Some(meta.value()?.parse()?),
+                    "validate" => options.validate = Some(meta.value()?.parse()?),
                     "with" => options.with = Some(meta.value()?.parse()?),
                     "getter" => options.getter = Some(meta.value()?.parse()?),
                     "tag" => options.tag = Some(meta.value()?.parse()?),
@@ -146,25 +148,36 @@ impl Attributes {
                 Ok(())
             })?;
         }
-        if !options.alignment.is_power_of_two() {
+        options.check_consistency()?;
+        Ok(options)
+    }
+
+    fn check_consistency(&self) -> syn::Result<()> {
+        if !self.alignment.is_power_of_two() {
             return Err(syn::Error::new(
                 proc_macro2::Span::call_site(),
                 "alignment must be a power of two",
             ));
         }
-        if options.from.is_some() && options.remote.is_none() {
+        if self.from.is_some() && self.remote.is_none() {
             return Err(syn::Error::new_spanned(
-                &options.from,
+                &self.from,
                 "from requires a remote type",
             ));
         }
-        if options.no_field_bounds && options.bounds.is_some() {
+        if self.validate.is_some() && self.remote.is_none() {
+            return Err(syn::Error::new_spanned(
+                &self.validate,
+                "validate requires a remote type",
+            ));
+        }
+        if self.no_field_bounds && self.bounds.is_some() {
             return Err(syn::Error::new(
                 proc_macro2::Span::call_site(),
                 "bound replaces inferred bounds; do not combine it with no_field_bounds",
             ));
         }
-        Ok(options)
+        Ok(())
     }
 
     pub fn targets(&self, runtime: &Path) -> TokenStream {
@@ -417,8 +430,8 @@ fn unique(
 
 fn check_scope(meta: &syn::meta::ParseNestedMeta<'_>, key: &str, scope: Scope) -> syn::Result<()> {
     let valid = match key {
-        "crate" | "bound" | "no_field_bounds" | "remote" | "from" | "transparent" | "create"
-        | "unsafe" => scope == Scope::Container,
+        "crate" | "bound" | "no_field_bounds" | "remote" | "from" | "validate" | "transparent"
+        | "create" | "unsafe" => scope == Scope::Container,
         "with" | "getter" => scope == Scope::Field,
         "tag" => scope == Scope::Variant,
         "project" | "generate_component_accessors" | "generate_byte_range_accessors" => {

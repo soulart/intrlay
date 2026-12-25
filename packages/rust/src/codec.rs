@@ -13,11 +13,12 @@ use crate::{
 ///
 /// # Safety
 /// Implementations must use the same reservation rules when measuring and writing,
-/// initialize every meaningful byte, and produce representations accepted by their view/decode
-/// methods. Mutable views may replace fixed inline values, including their tags,
-/// but may not invalidate relative references or create overlapping mutable
-/// references. All returned borrows must remain within the
-/// supplied storage and retain its lifetime.
+/// initialize every meaningful byte, and produce representations accepted by their
+/// view/decode methods. An adapter may defer its semantic checks to the end of
+/// construction by calling `Writer::require_validation`. Mutable views may replace
+/// fixed inline values, including their tags, but may not invalidate relative
+/// references or create overlapping mutable references. All returned borrows
+/// must remain within the supplied storage and retain its lifetime.
 /// `validate_fields` must reject representations that violate those view or
 /// mutation requirements, reserving every referenced region in writer order.
 /// `ALL_BITS_VALID` may bypass this method only for fixed headers whose every
@@ -51,10 +52,26 @@ pub unsafe trait Intrlay: Describe + 'static {
     /// Rust's uninitialized struct padding must never be copied through this path.
     /// Derives use this for a whole-record copy without exposing a native-reference API.
     const NATIVE_LAYOUT: bool = false;
+    /// Whether a byte copy bypasses validation requested by this codec or its
+    /// inline children. The writer validates the completed buffer once.
+    ///
+    /// A native layout proves representation compatibility only. A codec that
+    /// calls `Writer::require_validation` must also set this flag so copying an
+    /// enclosing record or slice preserves that request. Indirect containers
+    /// check their elements when writing the payload, breaking recursive types.
+    const VALIDATE_AFTER_COPY: bool = false;
     /// Whether every initialized bit pattern of this fixed header is valid,
     /// without tags, references, or descendants requiring validation.
     /// This allows numeric arrays to be validated by their complete region alone.
     const ALL_BITS_VALID: bool = false;
+    /// Allows a validated parent to pass its validation proof through this codec.
+    ///
+    /// Opt in only if `decode_from` uses its decoder exclusively for children
+    /// checked by `validate_fields`, with the same codecs and offsets. It must
+    /// not expose that decoder to other code or retain it beyond the call.
+    /// Custom codecs receive an independent checked decoder by default.
+    #[doc(hidden)]
+    const FORWARDS_VALIDATION: bool = false;
     /// A sufficient recursion budget for unchecked reconstruction of a fixed header.
     ///
     /// `Some(depth)` requires [`ALL_BITS_VALID`](Self::ALL_BITS_VALID). Once the
@@ -90,7 +107,7 @@ pub unsafe trait Intrlay: Describe + 'static {
     /// True guarantees completion for a valid value and a sufficiently large
     /// destination. A false value stages replacement before copying; custom
     /// codecs should keep the default unless their writer satisfies this guarantee.
-    const IN_PLACE_WRITE: bool = Self::NATIVE_LAYOUT;
+    const IN_PLACE_WRITE: bool = Self::NATIVE_LAYOUT && !Self::VALIDATE_AFTER_COPY;
     /// Whether this codec writes a complete fixed-size encoding without payloads.
     ///
     /// True guarantees that `measure` makes no reservations and `write` covers
@@ -176,7 +193,8 @@ pub unsafe trait Intrlay: Describe + 'static {
         offset: usize,
     ) -> Result<(), crate::DecodeError>;
 
-    /// Checks and materializes an owned source-language value in one traversal.
+    /// Checks and materializes an owned source-language value.
+    /// Adapters with native constraints validate their borrowed fields first.
     ///
     /// # Errors
     /// Returns an error for malformed data, excessive nesting, or failed collection
@@ -246,10 +264,14 @@ pub fn create_from<C: Intrlay>(
     };
     let mut writer = Writer::new_uninit(buffer.as_uninit_mut(), C::LAYOUT)?;
     value.write(&mut writer, 0)?;
-    writer.finish(layout)?;
+    let validate = writer.finish(layout)?;
     // SAFETY: Either the allocation was zeroed, or the codec's byte-coverage
     // proof and matching final layout guarantee that every byte was initialized.
-    Ok(unsafe { buffer.assume_init() })
+    let buffer = unsafe { buffer.assume_init() };
+    if validate {
+        C::validate(buffer.as_ref(), 0).map_err(EncodeError::InvalidValue)?;
+    }
+    Ok(buffer)
 }
 
 /// Initializes externally owned storage, retaining all ownership in the caller.
@@ -305,7 +327,9 @@ pub fn write_from<C: Intrlay>(
     }
     let mut writer = Writer::new(bytes, C::LAYOUT)?;
     value.write(&mut writer, 0)?;
-    writer.finish(layout)?;
+    if writer.finish(layout)? {
+        C::validate(bytes, 0).map_err(EncodeError::InvalidValue)?;
+    }
     Ok(layout)
 }
 

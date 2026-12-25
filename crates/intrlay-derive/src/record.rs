@@ -34,12 +34,11 @@ pub fn expand(model: &Model<'_>, shape: &Fields) -> syn::Result<TokenStream> {
         .collect();
     let alignment = model.options.alignment;
     let native = native_layout(model, &fields);
-    let all_bits_valid = fields.iter().map(|field| {
-        let codec = &field.codec;
-        quote!(<#codec as #runtime::Intrlay>::ALL_BITS_VALID)
-    });
+    let unrestricted = model.options.validate.is_none();
+    let codecs: Vec<_> = fields.iter().map(|field| &field.codec).collect();
     let decode_depth = fixed_decode_depth(model, &fields);
     let (payload, in_place, zeroable) = encoding_properties(model, &fields);
+    let require_validation = require_validation(model);
     let initialization = initialization(model, &fields, &layouts);
     let measure = crate::encoding::fallible_sequence(fields.iter().map(|field| {
         let codec = &field.codec;
@@ -49,12 +48,14 @@ pub fn expand(model: &Model<'_>, shape: &Fields) -> syn::Result<TokenStream> {
     let write = write_fields(model, &fields, &layouts);
     let unchecked_decode = decode(model, shape, &fields, &layouts, false)?;
     let checked_methods = checked_codec(model, shape, &fields, &layouts)?;
+    let validation_fields = validation_fields(model, &fields);
     let (getters, mutators) = accessors(model, &fields, &layouts);
     let declaration = view::declaration(model, &generics, &getters, &mutators);
     let metadata = metadata(model, &fields);
     let input = crate::input::record(model, shape, &fields, &layouts)?;
     Ok(quote! {
         #declaration
+        #validation_fields
         #input
         #[automatically_derived]
         impl #implementation #runtime::schema::Describe for #ident #types #predicates {
@@ -68,20 +69,23 @@ pub fn expand(model: &Model<'_>, shape: &Fields) -> syn::Result<TokenStream> {
             type ViewMut<'__intrlay> = #view_name<&'__intrlay mut [::core::primitive::u8], #(#args),*>;
             const LAYOUT: #runtime::layout::Layout = #runtime::layout::record(&[#(#layouts),*], #alignment);
             const NATIVE_LAYOUT: ::core::primitive::bool = #native;
-            const ALL_BITS_VALID: ::core::primitive::bool = true #(&& #all_bits_valid)*;
+            const VALIDATE_AFTER_COPY: ::core::primitive::bool = !#unrestricted #(|| <#codecs as #runtime::Intrlay>::VALIDATE_AFTER_COPY)*;
+            const ALL_BITS_VALID: ::core::primitive::bool = #unrestricted #(&& <#codecs as #runtime::Intrlay>::ALL_BITS_VALID)*;
             #decode_depth
-            const ZEROABLE: ::core::primitive::bool = #zeroable;
-            const HAS_PAYLOAD: ::core::primitive::bool =  #payload;
-            const IN_PLACE_WRITE: ::core::primitive::bool = <Self as #runtime::Intrlay>::NATIVE_LAYOUT || #in_place;
+            const ZEROABLE: ::core::primitive::bool = #unrestricted && (#zeroable);
+            const HAS_PAYLOAD: ::core::primitive::bool = #payload;
+            const IN_PLACE_WRITE: ::core::primitive::bool = !<Self as #runtime::Intrlay>::VALIDATE_AFTER_COPY
+                && (<Self as #runtime::Intrlay>::NATIVE_LAYOUT || #in_place);
             #initialization
             #[inline]
             fn measure(#value: &Self::Value, #cursor: &mut #runtime::SizeCursor) -> ::core::result::Result<(), #runtime::EncodeError> {
                 #measure
             }
             fn write(#value: &Self::Value, #writer: &mut #runtime::Writer<'_>, #offset: ::core::primitive::usize) -> ::core::result::Result<(), #runtime::EncodeError> {
+                #require_validation
                 if <Self as #runtime::Intrlay>::NATIVE_LAYOUT {
                     // SAFETY: NATIVE_LAYOUT follows checked offsets or the adapter's explicit unsafe proof.
-                    unsafe { #runtime::__private::write_native(#value, #writer, #offset); }
+                    unsafe { #writer.write_native::<Self, _>(#offset, #value); }
                     ::core::result::Result::Ok(())
                 } else { #write }
             }
@@ -106,6 +110,59 @@ pub fn expand(model: &Model<'_>, shape: &Fields) -> syn::Result<TokenStream> {
     })
 }
 
+pub fn require_validation(model: &Model<'_>) -> Option<TokenStream> {
+    let writer = model.binding("writer");
+    model
+        .options
+        .validate
+        .as_ref()
+        .map(|_| quote!(#writer.require_validation();))
+}
+
+fn validation_name(model: &Model<'_>) -> syn::Ident {
+    let name = model.view.unraw().to_string();
+    format_ident!("{}Fields", name.strip_suffix("View").unwrap_or(&name))
+}
+
+// A validator can read every child, but cannot use From<View> to invoke the
+// parent's native constructor before validating its cross-field invariants.
+fn validation_fields(model: &Model<'_>, fields: &[Field]) -> Option<TokenStream> {
+    model.options.validate.as_ref()?;
+    let runtime = &model.runtime;
+    let vis = model.visibility();
+    let name = validation_name(model);
+    let mut generics = model.generics(fields);
+    generics.params.insert(0, syn::parse_quote!('__intrlay));
+    let (implementation, types, predicates) = generics.split_for_impl();
+    let members = fields.iter().map(|field| {
+        let getter = &field.getter;
+        let codec = &field.codec;
+        quote! {
+            #[doc = "This field passed its own validation."]
+            pub #getter: <#codec as #runtime::Intrlay>::View<'__intrlay>,
+        }
+    });
+    let position = validation_position(model, fields);
+    Some(quote! {
+        /// Individually checked fields available to this adapter's validation hook.
+        #vis struct #name #generics #predicates {
+            #(#members)*
+            #position: (::core::primitive::usize, ::core::marker::PhantomData<&'__intrlay ()>),
+        }
+        #[automatically_derived]
+        impl #implementation #name #types #predicates {
+            /// Returns the start of the record in the enclosing buffer.
+            #[must_use]
+            pub fn byte_offset(&self) -> ::core::primitive::usize { self.#position.0 }
+        }
+    })
+}
+
+fn validation_position(model: &Model<'_>, fields: &[Field]) -> syn::Ident {
+    let names = fields.iter().map(|f| &f.getter);
+    model.type_binding("__intrlay_position", &quote!(#(#names)*))
+}
+
 fn write_fields(model: &Model<'_>, fields: &[Field], layouts: &[TokenStream]) -> TokenStream {
     let runtime = &model.runtime;
     let writer = model.binding("writer");
@@ -117,7 +174,7 @@ fn write_fields(model: &Model<'_>, fields: &[Field], layouts: &[TokenStream]) ->
     }));
     crate::encoding::write_header(
         model,
-        &quote!(<Self as #runtime::Intrlay>::LAYOUT),
+        &quote!(Self),
         fields.iter().enumerate().map(|(index, field)| {
             let codec = &field.codec;
             crate::encoding::NativeField {
@@ -186,19 +243,48 @@ fn checked_codec(
     let decoder = model.binding("decoder");
     let validator = model.binding("validator");
     let checked_decode = decode(model, shape, fields, layouts, true)?;
-    let validate = fields.iter().enumerate().map(|(index, field)| {
-        let codec = &field.codec;
-        quote!(#validator.field::<#codec>(#offset + const { #runtime::layout::field_offset(&[#(#layouts),*], #index) })?;)
-    });
+    let (validate, check) = if let Some(hook) = &model.options.validate {
+        let name = validation_name(model);
+        let args = view::arguments(&model.generics(fields));
+        let position = validation_position(model, fields);
+        let members = fields.iter().enumerate().map(|(index, field)| {
+            let codec = &field.codec;
+            let getter = &field.getter;
+            quote!(#getter: #validator.field_view::<#codec>(#offset + const { #runtime::layout::field_offset(&[#(#layouts),*], #index) })?,)
+        });
+        (
+            quote! {
+                #validator.range(#offset, <Self as #runtime::Intrlay>::LAYOUT.size())?;
+                #hook(&#name::<#(#args),*> {
+                    #(#members)*
+                    #position: (#offset, ::core::marker::PhantomData),
+                })
+            },
+            quote! {
+                // SAFETY: Validation and reconstruction use the same ordered
+                // fields, codecs and offsets. The decoder stays in this scope.
+                let #decoder = &mut unsafe { #decoder.validated_fields::<Self>(#offset)? };
+            },
+        )
+    } else {
+        let children = fields.iter().enumerate().map(|(index, field)| {
+            let codec = &field.codec;
+            quote!(#validator.field::<#codec>(#offset + const { #runtime::layout::field_offset(&[#(#layouts),*], #index) })?;)
+        });
+        (
+            quote!(#(#children)* ::core::result::Result::Ok(())),
+            quote!(#decoder.range(#offset, <Self as #runtime::Intrlay>::LAYOUT.size())?;),
+        )
+    };
     Ok(quote! {
+            const FORWARDS_VALIDATION: ::core::primitive::bool = true;
             #[inline]
             fn validate_fields(#validator: &mut #runtime::Validator<'_>, #offset: ::core::primitive::usize) -> ::core::result::Result<(), #runtime::DecodeError> {
-                #(#validate)*
-                ::core::result::Result::Ok(())
+                #validate
             }
             #[inline]
             fn decode_from(#decoder: &mut #runtime::Decoder<'_>, #offset: ::core::primitive::usize) -> ::core::result::Result<Self::Value, #runtime::DecodeError> {
-                #decoder.range(#offset, <Self as #runtime::Intrlay>::LAYOUT.size())?;
+                #check
                 ::core::result::Result::Ok(#checked_decode)
             }
     })
@@ -246,6 +332,8 @@ fn encoding_properties(
     )
 }
 
+// The explicit proof covers both directions. Separate encode and decode proofs
+// could allow bulk writes when only the adapter's `from` hook normalizes values.
 fn native_layout(model: &Model<'_>, fields: &[Field]) -> TokenStream {
     let runtime = &model.runtime;
     let source = &model.source;
@@ -258,7 +346,10 @@ fn native_layout(model: &Model<'_>, fields: &[Field]) -> TokenStream {
         // and decode validity. Mechanical checks still gate the selected target.
         return quote!(#compatible && (#proof));
     }
-    if model.options.from.is_some() || fields.iter().any(|field| field.options.getter.is_some()) {
+    if model.options.validate.is_some()
+        || model.options.from.is_some()
+        || fields.iter().any(|field| field.options.getter.is_some())
+    {
         return quote!(false);
     }
     let parts = fields
@@ -364,6 +455,11 @@ fn accessors(
                     unsafe { <#codec as #runtime::Intrlay>::view_unchecked(self.storage.as_bytes(), self.storage.byte_offset() + const { #runtime::layout::field_offset(&[#(#layouts),*], #index) }) }
                 }
         });
+        // A component setter or mutable child borrow could violate an invariant
+        // spanning multiple fields. Only atomic whole-value replacement is safe.
+        if model.options.validate.is_some() {
+            continue;
+        }
         mutators.extend(quote! {
                 /// Replaces this field when its complete encoding is fixed-size.
                 #[inline]

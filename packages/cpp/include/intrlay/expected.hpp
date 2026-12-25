@@ -108,12 +108,16 @@ public:
 };
 
 /// Errors detected while accessing encoded bytes, independent of schema names.
-enum class ViewError {
+enum class DecodeError {
     OutOfBounds,
     InvalidReference,
     InvalidTag,
     InvalidUtf8,
     DepthLimit,
+    InvalidValue,
+    AllocationFailed,
 };
+
+using ViewError = DecodeError;
 
 } // namespace intrlay

@@ -8,6 +8,10 @@ static class Program
 
     static void Main()
     {
+        var connection = new ConnectionView(File.ReadAllBytes("target/library-adapters/connection.bin"));
+        Check(connection.Peer.V6Address is { Port: 443, ScopeId: 2 });
+        Check(connection.Elapsed.Nanos == 123 && connection.TimeoutMs == 1234);
+
         var bytes = File.ReadAllBytes("target/library-adapters/sample.bin");
         var view = new SampleView(bytes);
         Check(view.Bounds.Min.Y == -2 && view.Bounds.Max.Z == 6);

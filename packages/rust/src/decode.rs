@@ -1,4 +1,4 @@
-//! Checked reconstruction visits each value once, sharing a recursion budget.
+//! Checked reconstruction shares a recursion budget across nested values.
 
 use std::{error::Error, fmt, mem::MaybeUninit};
 
@@ -6,6 +6,7 @@ use crate::Intrlay;
 
 /// A malformed encoding or a reconstruction limit encountered by checked decoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     /// A header or payload is not wholly contained in the input buffer.
     OutOfBounds {
@@ -16,9 +17,9 @@ pub enum DecodeError {
     },
     /// An encoded count or offset cannot be represented by the address calculation.
     SizeOverflow,
-    /// A fixed-width scalar cannot be represented by its source-language native type.
+    /// The value violates the native type's range or an adapter's constraints.
     ValueOutOfRange {
-        /// Address of the scalar value.
+        /// Address of the rejected value.
         offset: usize,
     },
     /// A relative reference points inside a header or overlaps a reserved region.
@@ -85,13 +86,42 @@ impl Error for DecodeError {
 ///
 /// Codecs use [`range`](Self::range) before addressing a header and
 /// [`decode`](Self::decode) for children. The latter preserves the depth limit
-/// across records and independently allocated descendants without a validation pass.
+/// across records and independently allocated descendants. Remote adapters with a
+/// validation hook also check their borrowed fields before native reconstruction.
 pub struct Decoder<'a> {
     bytes: &'a [u8],
     remaining_depth: usize,
+    // Only available while reconstructing descendants of a checked adapter.
+    validated: bool,
 }
 
 impl<'a> Decoder<'a> {
+    pub(crate) const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Checks a remote adapter once, then shares that proof with its fields.
+    /// Reconstruction still accounts for recursion and fallible allocation.
+    ///
+    /// # Safety
+    /// Use the returned decoder only to reconstruct the fields of `C` at
+    /// `offset`, exactly as traversed by `C::validate_fields`.
+    ///
+    /// # Errors
+    /// Propagates structural and adapter errors within the remaining recursion budget.
+    #[doc(hidden)]
+    #[inline]
+    pub unsafe fn validated_fields<C: Intrlay>(&self, offset: usize) -> Result<Self, DecodeError> {
+        if !self.validated {
+            crate::Validator::with_max_depth(self.bytes, self.remaining_depth.saturating_add(1))
+                .validate::<C>(offset)?;
+        }
+        Ok(Self {
+            validated: true,
+            ..*self
+        })
+    }
+
     /// Opens arbitrary bytes with a maximum of 128 nested codec calls.
     #[must_use]
     pub const fn new(bytes: &'a [u8]) -> Self {
@@ -104,6 +134,7 @@ impl<'a> Decoder<'a> {
         Self {
             bytes,
             remaining_depth: max_depth,
+            validated: false,
         }
     }
 
@@ -135,10 +166,12 @@ impl<'a> Decoder<'a> {
         }
         // Retain the ordinary traversal when depth is insufficient or unknown,
         // including its error ordering and custom adapter behavior.
-        self.remaining_depth -= 1;
-        let result = C::decode_from(self, offset);
-        self.remaining_depth += 1;
-        result
+        let mut child = Self {
+            bytes: self.bytes,
+            remaining_depth: self.remaining_depth - 1,
+            validated: C::FORWARDS_VALIDATION && self.validated,
+        };
+        C::decode_from(&mut child, offset)
     }
 
     /// Borrows a complete in-bounds region without copying it.

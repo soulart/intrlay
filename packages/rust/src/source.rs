@@ -25,10 +25,11 @@ use crate::{EncodeError, Initialization, Intrlay, SizeCursor, Writer};
 ///
 /// # Safety
 /// Successful writes must produce a valid `C` encoding, with the same reservation
-/// order as measurement and all meaningful bytes initialized. `INITIALIZATION`
-/// must conservatively describe coverage, including padding. `NATIVE_LAYOUT`
-/// requires every byte of `Self` to be initialized and identical to `C`'s fixed
-/// encoding, with no ownership, padding, or out-of-line payloads.
+/// order as measurement and all meaningful bytes initialized. A writer that
+/// defers adapter checks must call `Writer::require_validation` before returning.
+/// `INITIALIZATION` must conservatively describe coverage, including padding.
+/// `NATIVE_LAYOUT` requires every byte of `Self` to be initialized and identical
+/// to `C`'s fixed encoding, with no ownership, padding, or out-of-line payloads.
 pub unsafe trait EncodeSource<C: Intrlay> {
     /// Whether this input's own representation can be copied as encoded bytes.
     const NATIVE_LAYOUT: bool = false;

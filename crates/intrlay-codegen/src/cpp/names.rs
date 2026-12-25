@@ -10,6 +10,7 @@ pub const OBJECT_MACROS: &[&str] = &["INTRLAY_RESTRICT", "INTRLAY_DETAIL_PARENS"
 /// Function-like runtime macros cannot name generated methods or constructors.
 pub const FUNCTION_MACROS: &[&str] = &[
     "INTRLAY_MEMBER",
+    "INTRLAY_DETAIL_RETURNS",
     "INTRLAY_ADAPT_STRUCT",
     "INTRLAY_DETAIL_EXPAND1",
     "INTRLAY_DETAIL_EXPAND2",
@@ -20,6 +21,10 @@ pub const FUNCTION_MACROS: &[&str] = &[
     "INTRLAY_DETAIL_EXPAND64",
     "INTRLAY_DETAIL_FIELDS_AGAIN",
     "INTRLAY_DETAIL_FIELDS",
+    "INTRLAY_DETAIL_RESTORE_AGAIN",
+    "INTRLAY_DETAIL_RESTORE",
+    "INTRLAY_DETAIL_ASSIGNABLE_AGAIN",
+    "INTRLAY_DETAIL_ASSIGNABLE",
 ];
 
 /// Both generated declarations and original source-member mappings must survive

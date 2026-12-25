@@ -57,6 +57,7 @@ macro_rules! slice_codec {
         // SAFETY: Vec<$element> defines the header, element layout, and validation.
         // Every decode creates an independent allocation and preserves prefix cleanup.
         unsafe impl<$element: crate::Intrlay> crate::Intrlay for $codec {
+            const FORWARDS_VALIDATION: bool = true;
             type Value = $owner<[$element::Value]>;
             type View<'a> = crate::SequenceView<'a, $element>;
             type ViewMut<'a> = crate::SequenceMut<'a, $element>;

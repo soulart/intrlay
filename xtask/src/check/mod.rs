@@ -107,6 +107,13 @@ fn generate_frontend_fixtures(workspace: &Workspace) -> Result<()> {
             Some("Adapters"),
             "cpp-adapters.hpp",
         ),
+        (
+            "standard_adapters",
+            "cpp-standard-adapters",
+            "cpp",
+            Some("StandardAdapters"),
+            "cpp-standard-adapters.hpp",
+        ),
     ] {
         let schema = format!("target/{schema}.json");
         workspace
@@ -453,6 +460,12 @@ fn check_cpp(workspace: &Workspace) -> Result<()> {
     cpp(
         workspace,
         "tests/cpp/adapters.cpp",
+        "target/regressions",
+        &[],
+    )?;
+    cpp(
+        workspace,
+        "tests/cpp/standard_adapters.cpp",
         "target/regressions",
         &[],
     )?;

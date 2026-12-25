@@ -21,6 +21,7 @@ impl<C: Describe, const N: usize> Describe for SmallVec<C, N> {
 // SAFETY: This codec delegates representation, views, and validation to Vec<C>.
 // Reconstruction changes only the owning container and preserves prefix drops on error.
 unsafe impl<C: Intrlay, const N: usize> Intrlay for SmallVec<C, N> {
+    const FORWARDS_VALIDATION: bool = true;
     type Value = smallvec::SmallVec<[C::Value; N]>;
     type View<'a> = <Vec<C> as Intrlay>::View<'a>;
     type ViewMut<'a> = <Vec<C> as Intrlay>::ViewMut<'a>;

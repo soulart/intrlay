@@ -242,7 +242,7 @@ pub fn record(
         .collect::<Vec<_>>();
     let write = crate::encoding::write_header(
         model,
-        &quote!(<#codec as #runtime::Intrlay>::LAYOUT),
+        &codec,
         fields.iter().zip(&parameters).enumerate().map(|(index, (field, parameter))| {
             let codec = &field.codec;
             let member = &field.member;
@@ -257,6 +257,7 @@ pub fn record(
     );
     let sizes = layouts.iter().map(|layout| quote!((#layout).size()));
     let owned = owned(model, &model.generics(fields));
+    let require_validation = crate::record::require_validation(model);
     let implementation_tokens = source_implementation(model, &name, &generics, |name| {
         let traits = traits(
             model,
@@ -287,6 +288,7 @@ pub fn record(
                 }
                 #[inline]
                 fn write(&self, #writer: &mut #runtime::Writer<'_>, #offset: ::core::primitive::usize) -> ::core::result::Result<(), #runtime::EncodeError> {
+                    #require_validation
                     #write
                 }
             }

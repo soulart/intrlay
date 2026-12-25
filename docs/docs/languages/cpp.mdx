@@ -277,7 +277,7 @@ and buffer access.
 
 Specialize `intrlay::Adapter<T>` when an external type needs a different schema
 or encoding source. Include the specialization in the schema translation unit
-and in applications that encode that native type:
+and in applications that encode or reconstruct that native type:
 
 ```cpp
 #include <intrlay/annotations.hpp>
@@ -296,6 +296,7 @@ template<>
 struct intrlay::Adapter<Label> {
     using schema_type = std::string;
     static std::string_view source(const Label& value) { return value.text(); }
+    static Label from(std::string text) { return Label(std::move(text)); }
 };
 
 struct INTRLAY() Message {
@@ -314,6 +315,30 @@ pass a native `Message` directly to `MessageView::create` or use its generated
 a span, or a small aggregate of borrowed fields. It need not construct an owning
 `schema_type`. The encoder keeps temporary source aggregates alive while reading
 them. An adapter must not return references to its own expired locals.
+
+To reconstruct an owned native value, provide `from(schema_type)` returning `T`.
+Use the source type and the generated view together:
+
+```cpp
+auto encoded = MessageView::create(Message{Label("Ready")});
+auto message = intrlay::decode<Message, MessageView>(encoded.bytes());
+if (message) {
+    // message->title is a native Label.
+}
+```
+
+For native constraints, supply `static intrlay::Expected<void, intrlay::DecodeError> validate(...)`
+on the adapter. It receives a scalar or a read-only wire view.
+`intrlay::validate<Message, MessageView>`, `intrlay::view<Message, MessageView>`
+and `intrlay::decode<Message, MessageView>` check nested adapters. The native
+`view` overload returns a read-only projection. `MessageView::from_bytes` checks
+the wire format alone. Use `view_unchecked` or `decode_unchecked` only while the
+bytes satisfy both contracts.
+
+Native records map fields by name. Members that cannot be assigned after
+default initialization require C++20 designated initialization in schema order.
+Tuples use position. Native enums need a fixed underlying type that can
+represent every schema tag.
 
 For a public-field record, the mirror macro defines the specialization:
 
@@ -334,7 +359,8 @@ namespace scope. Its second argument names the schema record; listed public
 fields determine wire order. Use a type alias for a native type whose spelling
 contains template commas. MSVC requires `/Zc:preprocessor` for this C++20 macro;
 the `intrlay::intrlay` CMake target enables it. The macro supplies an identity source that borrows
-the original object. For private fields, write a specialization with a public
+the original object. It also reconstructs default-constructible native types
+with assignable public fields. For private fields, write a specialization with a public
 schema record and a `source` aggregate containing the corresponding fields.
 
 Adapters apply recursively through records, arrays, sequences, optionals, boxes,
@@ -352,13 +378,13 @@ Sources must be stable across measurement and writing and must not overlap the
 destination buffer. Scalar types remain exact after adaptation: an `f32` schema
 requires a `float` source, not an implicit conversion from `double`.
 
-The default adapter and the public-field macro preserve eligible native-copy
-optimizations. A custom specialization can declare
-`static constexpr bool preserves_native_layout = true` only when `source`
-returns the exact, unchanged original object as `const T&`. Size, padding, field
-offsets, and nested layouts must still satisfy the codec's separate proof.
-Value-transforming adapters leave this flag absent, so bulk copies cannot skip
-their conversions.
+The default adapter and the public-field macro allow native copies in both
+directions. A custom specialization can declare
+`static constexpr bool preserves_native_layout = true` when `source` returns
+the unchanged original object as `const T&` and copying valid bytes into `T`
+has the same effect as `from`. Intrlay checks size, padding, field offsets and
+nested layouts before copying. Checked decoding still runs `validate`.
+Omit the flag if either direction needs a conversion such as normalization.
 
 ### Shared owners
 

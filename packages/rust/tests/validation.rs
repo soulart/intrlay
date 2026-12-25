@@ -4,6 +4,225 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use intrlay::{DecodeError, Decoder, Intrlay, Validator, ValueView};
 
+mod adapters {
+    use super::*;
+    use intrlay::{EncodeError, create, create_from};
+
+    #[test]
+    fn duration_rejects_normalization_and_overflow() -> Result<(), Box<dyn std::error::Error>> {
+        use intrlay::adapters::{Duration, DurationInput};
+        use std::time::Duration as Native;
+
+        #[derive(Intrlay)]
+        struct Batch {
+            #[intrlay(with = Vec<Option<Duration>>)]
+            times: Vec<Option<Native>>,
+        }
+
+        for value in [Native::ZERO, Native::from_nanos(1), Native::MAX] {
+            let mut bytes = create::<Duration>(&value)?;
+            assert_eq!(Duration::decode(bytes.as_ref(), 0)?, value);
+            bytes.as_mut()[8..12].copy_from_slice(&1_000_000_000_u32.to_le_bytes());
+            let error = DecodeError::ValueOutOfRange { offset: 8 };
+            assert_eq!(Duration::view(bytes.as_ref(), 0).err(), Some(error.clone()));
+            assert_eq!(Duration::decode(bytes.as_ref(), 0), Err(error));
+        }
+        let input = DurationInput {
+            secs: u64::MAX,
+            nanos: 1_000_000_000_u32,
+        };
+        assert!(matches!(
+            create_from::<Duration>(&input),
+            Err(EncodeError::InvalidValue(_))
+        ));
+        let mut storage = create::<Duration>(&Native::ZERO)?;
+        assert!(matches!(
+            intrlay::write_from::<Duration>(&input, storage.as_mut()),
+            Err(EncodeError::InvalidValue(_))
+        ));
+
+        let batch = Batch {
+            times: vec![Some(Native::MAX), None],
+        };
+        let bytes = create::<Batch>(&batch)?;
+        assert_eq!(Batch::decode(bytes.as_ref(), 0)?.times, batch.times);
+        Ok(())
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Interval {
+        start: u32,
+        end: u32,
+    }
+
+    #[derive(Clone, Copy, Intrlay)]
+    #[intrlay(remote = Interval, validate = IntervalWire::check, from = IntervalWire::restore)]
+    struct IntervalWire {
+        start: u32,
+        end: u32,
+    }
+
+    impl IntervalWire {
+        fn check(fields: &IntervalWireFields<'_>) -> Result<(), DecodeError> {
+            if fields.start < fields.end {
+                Ok(())
+            } else {
+                Err(DecodeError::ValueOutOfRange {
+                    offset: fields.byte_offset(),
+                })
+            }
+        }
+
+        fn restore(wire: Self) -> Interval {
+            assert!(wire.start < wire.end, "invalid input reached from");
+            Interval {
+                start: wire.start,
+                end: wire.end,
+            }
+        }
+    }
+
+    #[test]
+    fn validation_covers_nested_inputs_and_atomic_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        type Slots = Vec<Option<IntervalWire>>;
+        let values = vec![None, Some(Interval { start: 1, end: 2 })];
+        let mut bytes = create::<Slots>(&values)?;
+        assert_eq!(Slots::decode(bytes.as_ref(), 0)?, values);
+        let invalid = Interval { start: 7, end: 2 };
+        let mut interval = IntervalWireView::create(&Interval { start: 1, end: 2 })?;
+        assert!(matches!(
+            interval.replace(&invalid),
+            Err(EncodeError::InvalidValue(_))
+        ));
+        assert_eq!(interval.start(), 1);
+        interval.replace(&Interval { start: 3, end: 5 })?;
+        assert_eq!(Interval::from(interval), Interval { start: 3, end: 5 });
+        let input = IntervalWireInput {
+            start: 7_u32,
+            end: 2_u32,
+        };
+        assert!(matches!(
+            create_from::<Slots>(&[None, Some(input)][..]),
+            Err(EncodeError::InvalidValue(_))
+        ));
+        let last = bytes.as_ref().len() - 8;
+        bytes.as_mut()[last..last + 4].copy_from_slice(&7_u32.to_le_bytes());
+        let error = DecodeError::ValueOutOfRange { offset: last };
+        assert_eq!(Slots::validate(bytes.as_ref(), 0), Err(error.clone()));
+        assert_eq!(Slots::decode(bytes.as_ref(), 0), Err(error.clone()));
+        assert_eq!(Slots::view_mut(bytes.as_mut(), 0).err(), Some(error));
+        Ok(())
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Nonempty(Vec<u32>);
+
+    #[derive(Intrlay)]
+    #[intrlay(remote = Nonempty, validate = List::check, from = List::restore)]
+    struct List(Vec<u32>);
+
+    impl List {
+        fn check(fields: &ListFields<'_>) -> Result<(), DecodeError> {
+            if fields.field_0.is_empty() {
+                return Err(DecodeError::ValueOutOfRange {
+                    offset: fields.byte_offset(),
+                });
+            }
+            Ok(())
+        }
+
+        fn restore(value: Self) -> Nonempty {
+            Nonempty(value.0)
+        }
+    }
+
+    #[test]
+    fn validation_can_borrow_variable_length_fields() -> Result<(), Box<dyn std::error::Error>> {
+        let input = [4_u32, 3];
+        let bytes = create_from::<List>(&ListInput(input.as_slice()))?;
+        assert_eq!(List::decode(bytes.as_ref(), 0)?, Nonempty(input.to_vec()));
+        assert!(matches!(
+            create_from::<List>(&ListInput(&input[..0])),
+            Err(EncodeError::InvalidValue(_))
+        ));
+        assert!(matches!(
+            List::view(&[0; 8], 0),
+            Err(DecodeError::InvalidReference { .. })
+        ));
+        Ok(())
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Node {
+        id: u32,
+        children: Vec<Option<Node>>,
+    }
+
+    static NODE_CHECKS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Intrlay)]
+    #[intrlay(remote = Node, validate = NodeWire::check, from = NodeWire::restore)]
+    struct NodeWire {
+        id: u32,
+        #[intrlay(with = Vec<Option<NodeWire>>)]
+        children: Vec<Option<Node>>,
+    }
+
+    impl NodeWire {
+        fn check(fields: &NodeWireFields<'_>) -> Result<(), DecodeError> {
+            NODE_CHECKS.fetch_add(1, Ordering::Relaxed);
+            if fields.id == 0 {
+                return Err(DecodeError::ValueOutOfRange {
+                    offset: fields.byte_offset(),
+                });
+            }
+            Ok(())
+        }
+
+        fn restore(wire: Self) -> Node {
+            assert_ne!(wire.id, 0, "invalid node reached reconstruction");
+            Node {
+                id: wire.id,
+                children: wire.children,
+            }
+        }
+    }
+
+    #[test]
+    fn checked_decode_validates_each_nested_adapter_once() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let leaf = Node {
+            id: 1,
+            children: Vec::new(),
+        };
+        let root = (2..=3).fold(leaf, |child, id| Node {
+            id,
+            children: vec![Some(child)],
+        });
+        let mut bytes = create::<NodeWire>(&root)?;
+        NODE_CHECKS.store(0, Ordering::Relaxed);
+        let mut decoder = Decoder::new(bytes.as_ref());
+        for _ in 0..2 {
+            assert_eq!(decoder.decode::<NodeWire>(0)?, root);
+            assert_eq!(NODE_CHECKS.swap(0, Ordering::Relaxed), 3);
+        }
+        assert_eq!(
+            Decoder::with_max_depth(bytes.as_ref(), 4).decode::<NodeWire>(0),
+            Err(DecodeError::DepthLimit)
+        );
+
+        // The last optional payload is a leaf with no out-of-line children.
+        let offset = bytes.as_ref().len() - NodeWire::LAYOUT.size();
+        bytes.as_mut()[offset..offset + 4].fill(0);
+        assert_eq!(
+            NodeWire::decode(bytes.as_ref(), 0),
+            Err(DecodeError::ValueOutOfRange { offset })
+        );
+        Ok(())
+    }
+}
+
 #[test]
 fn owned_views_return_the_original_storage() -> Result<(), Box<dyn std::error::Error>> {
     fn recover<B: intrlay::OwnedBytes + intrlay::StableBytes>(buffer: B) -> Result<B, DecodeError> {

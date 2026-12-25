@@ -10,6 +10,32 @@ can override an adapter's accessor defaults without defining another adapter.
 
 ## Rust
 
+### Duration
+
+Use `#[intrlay(with = intrlay::adapters::Duration)]` on a `std::time::Duration`
+field with the default `derive` feature. The wire record stores whole seconds
+(`secs: u64`) and subsecond nanoseconds (`nanos: u32`), preserving the full range.
+Checked reads reject `nanos >= 1_000_000_000`.
+
+For a single numeric field, choose the unit in the adapter name.
+`DurationSeconds`, `DurationMillis`, `DurationMicros`, and `DurationNanos`
+encode whole units as `u64`. They discard finer precision and return an encoding
+error on overflow. `DurationSecondsF64` stores fractional seconds as `f64`.
+Checked reads reject negative, non-finite, and out-of-range values.
+
+### Numeric wrappers and network addresses
+
+Use the matching name under `intrlay::adapters` for each standard type.
+
+| Adapter | Wire representation |
+| --- | --- |
+| `Wrapping<C>`, `Saturating<C>`, `Reverse<C>` | The inner codec `C`, including its validation rules |
+| `NonZeroU8`–`NonZeroU64`, `NonZeroI8`–`NonZeroI64` | Corresponding integer, with zero rejected |
+| `NonZeroUsize`, `NonZeroIsize` | `u64` or `i64`, checked against the native range |
+| `Ipv4Addr`, `Ipv6Addr` | 4 or 16 octets in network order |
+| `SocketAddrV4`, `SocketAddrV6` | IP address and port, plus `flowinfo` and `scope_id` for IPv6 |
+| `IpAddr`, `SocketAddr` | A tagged `V4` or `V6` payload |
+
 ### Reference-counted owners
 
 `adapters::Rc<C>` and `adapters::Arc<C>` explicitly serialize the contents of a
@@ -190,6 +216,24 @@ schemas without using a library-specific adapter. These adapters access public
 contents and do not depend on the containers' native memory layout.
 
 ## C++
+
+### Standard values
+
+Include the corresponding header from `<intrlay/adapters/>` in the schema and
+in translation units that encode or decode native values.
+
+| Header | Native type | Wire representation |
+| --- | --- | --- |
+| `chrono.hpp` | `std::chrono::duration<Rep, Period>` | Tick count as `i64`, `u64`, `f32`, or `f64` |
+| `byte.hpp` | `std::byte` | `u8` |
+| `complex.hpp` | `std::complex<float>`, `std::complex<double>` | `real` and `imag` in the original precision |
+| `pair.hpp` | `std::pair<A, B>` | The same two fields as `std::tuple<A, B>` |
+| `bitset.hpp` | `std::bitset<N>` | Packed octets, least significant bit first, with unused high bits zero |
+
+Durations retain their original tick unit. For example, `std::chrono::milliseconds`
+stores a count of milliseconds. The period is absent from the buffer, so include
+the unit in the field name. Checked decoding rejects counts outside the native
+integer range.
 
 ### Shared owners
 

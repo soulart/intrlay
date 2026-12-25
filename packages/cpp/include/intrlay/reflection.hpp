@@ -1,5 +1,6 @@
 #pragma once
 #include "collection_view.hpp"
+#include "decode.hpp"
 #include "validation.hpp"
 #include <tuple>
 
@@ -12,13 +13,19 @@
 // Native offsets need both a member pointer and an ordinary bound address:
 // an overloaded operator& on a static object can otherwise mimic a member pointer.
 #define INTRLAY_MEMBER(name) ::intrlay::MemberAccessor{ \
-    [](const auto& object) noexcept -> decltype((object.name)) \
+    [](auto& object) noexcept -> decltype((object.name)) \
         requires requires { sizeof(object.name); } { return (object.name); }, \
     []<class T>() consteval \
         requires (std::is_standard_layout_v<T> \
             && std::is_member_object_pointer_v<decltype(&T::name)> \
             && std::is_pointer_v<decltype(&std::declval<T&>().name)>) \
-        { return offsetof(T, name); } }
+        { return offsetof(T, name); }, \
+    []<class T>() consteval { \
+        return requires { requires std::is_member_object_pointer_v<decltype(&T::name)>; }; \
+    } }
+
+// Keep the initializer used for the constraint identical to the one executed.
+#define INTRLAY_DETAIL_RETURNS(...) requires requires { __VA_ARGS__; } { return __VA_ARGS__; }
 
 namespace intrlay {
 
@@ -39,13 +46,21 @@ inline constexpr bool is_tuple<std::tuple<T...>> = true;
 
 /// Reading a member does not imply that it occupies storage in its source object.
 /// Only a callable native-offset callback can participate in the layout proof.
-template<class Get, class Offset>
+template<class Get, class Offset, class Owns = std::nullptr_t>
 struct MemberAccessor {
     Get get;
     Offset native_offset;
+    Owns owns{};
+    // Reading also accepts references and static members. Neither can own
+    // a newly reconstructed field, even when the expression types coincide.
     template<class T>
-        requires requires(const Get& accessor, const T& value) { accessor(value); }
-    constexpr auto operator()(const T& value) const noexcept(noexcept(get(value))) -> decltype(get(value)) { return get(value); }
+    consteval bool owned() const {
+        if constexpr (std::same_as<Owns, std::nullptr_t>) return false;
+        else return owns.template operator()<T>();
+    }
+    template<class T>
+        requires requires(const Get& accessor, T& value) { accessor(value); }
+    constexpr auto operator()(T& value) const noexcept(noexcept(get(value))) -> decltype(get(value)) { return get(value); }
     template<class T>
         requires (std::is_standard_layout_v<T>
             && requires(const Get& accessor, const Offset& offset, const T& value) {
@@ -70,13 +85,18 @@ struct FieldName {
 template<auto Generated, auto Source>
 struct MappedMember {
     template<class T>
+    consteval bool owned() const {
+        if constexpr (detail::GeneratedInput<T>) return Generated.template owned<T>();
+        else return Source.template owned<T>();
+    }
+    template<class T>
         requires detail::GeneratedInput<T>
-    constexpr auto operator()(const T& value) const noexcept(noexcept(Generated(value))) -> decltype(Generated(value)) {
+    constexpr auto operator()(T& value) const noexcept(noexcept(Generated(value))) -> decltype(Generated(value)) {
         return Generated(value);
     }
     template<class T>
         requires (!detail::GeneratedInput<T>)
-    constexpr auto operator()(const T& value) const noexcept(noexcept(Source(value))) -> decltype(Source(value)) {
+    constexpr auto operator()(T& value) const noexcept(noexcept(Source(value))) -> decltype(Source(value)) {
         return Source(value);
     }
 };
@@ -86,13 +106,18 @@ struct MappedMember {
 template<std::size_t Index, auto Named>
 struct TupleMember {
     template<class T>
+    consteval bool owned() const {
+        if constexpr (detail::is_tuple<T>) return !std::is_reference_v<std::tuple_element_t<Index, T>>;
+        else return Named.template owned<T>();
+    }
+    template<class T>
         requires (detail::is_tuple<T> && Index < std::tuple_size_v<T>)
     constexpr auto operator()(const T& value) const noexcept -> decltype(std::get<Index>(value)) {
         return std::get<Index>(value);
     }
     template<class T>
-        requires (!detail::is_tuple<T> && requires(const T& value) { Named(value); })
-    constexpr auto operator()(const T& value) const noexcept(noexcept(Named(value))) -> decltype(Named(value)) {
+        requires (!detail::is_tuple<std::remove_cv_t<T>> && requires(T& value) { Named(value); })
+    constexpr auto operator()(T& value) const noexcept(noexcept(Named(value))) -> decltype(Named(value)) {
         return Named(value);
     }
     template<class T>
@@ -163,6 +188,8 @@ struct String : StringCodec {
 
 template<class Value, std::size_t PayloadOffset, std::size_t Size>
 struct Optional : OptionalCodec<Value, PayloadOffset> {
+    using optional_type = Value;
+    static constexpr std::size_t payload_offset = PayloadOffset;
     static constexpr std::size_t byte_size = Size;
     static consteval bool all_bits_valid() { return false; }
     static Expected<void, ViewError> validate_fields(Validator& validator, std::size_t offset) noexcept {
@@ -195,6 +222,7 @@ struct Optional : OptionalCodec<Value, PayloadOffset> {
 
 template<class Value, std::size_t Size, std::size_t Alignment>
 struct Box : BoxCodec<Value, Size, Alignment> {
+    using boxed_type = Value;
     static constexpr std::size_t byte_size = 4;
     static consteval bool all_bits_valid() { return false; }
     static Expected<void, ViewError> validate_fields(Validator& validator, std::size_t offset) noexcept {
@@ -220,8 +248,16 @@ struct Field : FieldCodec<Offset, Value, Access> {
     static constexpr std::size_t offset = Offset;
     using Type = Value;
     template<class T>
+    static consteval bool owned() {
+        if constexpr (requires { Access.template owned<T>(); }) return Access.template owned<T>();
+        else return false;
+    }
+    template<class T>
         requires requires(const T& value) { Access(value); }
     static constexpr decltype(auto) get(const T& value) { return Access(value); }
+    template<class T>
+        requires (owned<T>() && requires(T& value) { Access(value); })
+    static constexpr decltype(auto) member(T& value) { return Access(value); }
     template<class T>
     static consteval bool matches_native_layout() {
         using Member = decltype(Access(std::declval<const T&>()));
@@ -341,6 +377,7 @@ struct Variant : VariantCodec<Tag, FieldList<Fields...>, !FieldList<Fields...>::
 /// Plain enums retain the schema's header size, which can exceed the u32 tag.
 template<class T, std::size_t Size, std::uint32_t... Tags>
 struct ValueEnum : EnumCodec<Variant<Tags>...> {
+    using enum_type = T;
     static constexpr std::size_t byte_size = Size;
     static consteval bool fully_writes_header(std::size_t size) { return size == sizeof(std::uint32_t); }
     static consteval bool all_bits_valid() { return false; }
@@ -402,6 +439,8 @@ private:
 
 template<template<class> class View, class Element, std::size_t Stride, std::size_t Alignment>
 struct Sequence : SequenceCodec<Element, Stride, Alignment>, BorrowedView<View> {
+    using element_type = Element;
+    static constexpr std::size_t stride = Stride;
     static constexpr std::size_t extent = std::dynamic_extent;
     static consteval bool all_bits_valid() { return false; }
     static Expected<void, ViewError> validate_fields(Validator& validator, std::size_t offset) noexcept {
@@ -436,6 +475,8 @@ struct Sequence : SequenceCodec<Element, Stride, Alignment>, BorrowedView<View> 
 
 template<template<class> class View, class Element, std::size_t Stride, std::size_t Length>
 struct Array : ArrayCodec<Element, Stride, Length>, BorrowedView<View> {
+    using element_type = Element;
+    static constexpr std::size_t stride = Stride;
     static consteval bool all_bits_valid() { return Length == 0 || Element::all_bits_valid(); }
     static Expected<void, ViewError> validate_fields(Validator& validator, std::size_t offset) noexcept {
         return validator.elements<Element>(offset, Length, Stride);
@@ -445,7 +486,7 @@ struct Array : ArrayCodec<Element, Stride, Length>, BorrowedView<View> {
     static constexpr std::size_t extent = Length;
     template<class T>
     static constexpr bool native_layout = [] {
-        if constexpr (detail::NativeArray<T>::value) {
+        if constexpr (detail::NativeArray<T>::value && std::is_trivially_copyable_v<T>) {
             return detail::native_layout<Element, typename detail::NativeArray<T>::Element>
                 && detail::NativeArray<T>::length == Length && sizeof(T) == Stride * Length;
         } else return false;

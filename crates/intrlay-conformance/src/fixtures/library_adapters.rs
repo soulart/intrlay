@@ -1,10 +1,16 @@
 //! Library adapters enter the same schema and projection paths as local records.
 
-use std::{error::Error, path::Path};
+use std::{
+    error::Error,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
+    num::{NonZeroU32, Wrapping},
+    path::Path,
+    time::Duration,
+};
 
 use intrlay::{
     Intrlay,
-    adapters::{glam_0_34 as math, smallvec::SmallVec, smol_str::SmolStr},
+    adapters::{self, glam_0_34 as math, smallvec::SmallVec, smol_str::SmolStr},
     schema::{Language, Registry},
 };
 use intrlay_codegen::{GenerateOptions, generate_with_options};
@@ -33,9 +39,24 @@ struct Sample {
     labels: smallvec::SmallVec<[smol_str::SmolStr; 2]>,
 }
 
+#[derive(Intrlay)]
+struct Connection {
+    #[intrlay(with = adapters::SocketAddr)]
+    peer: SocketAddr,
+    #[intrlay(with = adapters::IpAddr)]
+    local_ip: IpAddr,
+    #[intrlay(with = adapters::Duration)]
+    elapsed: Duration,
+    #[intrlay(with = adapters::DurationMillis)]
+    timeout_ms: Duration,
+    #[intrlay(with = Vec<adapters::Wrapping<adapters::NonZeroU32>>)]
+    ids: Vec<Wrapping<NonZeroU32>>,
+}
+
 pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn Error>> {
     let mut registry = Registry::new();
     registry.export::<Sample>("Sample");
+    registry.export::<Connection>("Connection");
     // Export every supported math codec together to catch target-specific names,
     // integer widths, and aligned layouts as well as native round-trip behavior.
     macro_rules! export {
@@ -71,6 +92,15 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn Error>> {
             )?,
         )?;
     }
+    let connection = intrlay::create::<Connection>(&Connection {
+        peer: SocketAddrV6::new(Ipv6Addr::LOCALHOST, 443, 7, 2).into(),
+        local_ip: Ipv4Addr::LOCALHOST.into(),
+        elapsed: Duration::new(3, 123),
+        timeout_ms: Duration::from_micros(1_234_567),
+        ids: vec![Wrapping(NonZeroU32::MIN), Wrapping(NonZeroU32::MAX)],
+    })?;
+    fixtures.insert(directory.join("connection.bin"), connection.as_ref())?;
+
     // Field inputs give the cross-language corpus deterministic zero padding.
     // Native glam copies may preserve its initialized, semantically unused lanes.
     let vector = |x, y, z| math::Vec3AInput { x, y, z };
@@ -93,7 +123,11 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn Error>> {
     fixtures.insert(directory.join("sample.bin"), bytes.as_ref())?;
     fixtures.insert(
         directory.join("sample-data.dart"),
-        format!("const sampleBytes = {:?};\n", bytes.as_ref()),
+        format!(
+            "const sampleBytes = {:?};\nconst connectionBytes = {:?};\n",
+            bytes.as_ref(),
+            connection.as_ref()
+        ),
     )?;
     Ok(())
 }

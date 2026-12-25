@@ -1,10 +1,12 @@
 #pragma once
 #include <intrlay/annotations.hpp>
+#include <intrlay/adapters/shared_ptr.hpp>
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -26,6 +28,7 @@ class Buffer {
     std::vector<T> values_;
 public:
     Buffer(std::initializer_list<T> values) : values_(values) {}
+    explicit Buffer(std::vector<T> values) : values_(std::move(values)) {}
     std::span<const T> values() const { return values_; }
 };
 
@@ -42,6 +45,7 @@ public:
 struct Shifted { float value; };
 struct Proxy { float value; };
 struct Wrapped { float value; };
+struct Timeout { std::uint64_t seconds; std::uint32_t nanos; };
 struct Tree { std::uint32_t value; std::vector<Tree> children; };
 struct Endpoints { std::variant<Vector3, Vector3> value; };
 struct LocalInteger { std::int32_t value; };
@@ -104,11 +108,13 @@ INTRLAY_ADAPT_STRUCT(external::Tree, Tree, value, children);
 template<> struct intrlay::Adapter<external::Label> {
     using schema_type = std::string;
     static std::string_view source(const external::Label& value) { return value.text(); }
+    static external::Label from(schema_type value) { return external::Label(std::move(value)); }
 };
 
 template<class T> struct intrlay::Adapter<external::Buffer<T>> {
     using schema_type = std::vector<T>;
     static std::span<const T> source(const external::Buffer<T>& value) { return value.values(); }
+    static external::Buffer<T> from(schema_type value) { return external::Buffer<T>(std::move(value)); }
 };
 
 template<> struct intrlay::Adapter<external::Pose> {
@@ -120,12 +126,14 @@ template<> struct intrlay::Adapter<external::Pose> {
     using schema_type = Pose;
     struct Source { const external::Vector3& position; const external::Label& label; };
     static Source source(const external::Pose& value) { return {value.position(), value.label()}; }
+    static external::Pose from(Pose value) { return {value.position, std::move(value.label)}; }
 };
 
 template<> struct intrlay::Adapter<external::Shifted> {
     struct Shifted { float value; };
     using schema_type = Shifted;
     static external::Shifted source(const external::Shifted& value) { return {value.value + 1}; }
+    static external::Shifted from(Shifted value) { return {value.value - 1}; }
 };
 
 template<> struct intrlay::Adapter<external::Proxy> {
@@ -136,14 +144,37 @@ template<> struct intrlay::Adapter<external::Proxy> {
 template<> struct intrlay::Adapter<external::Wrapped> {
     using schema_type = float;
     static external::Proxy source(const external::Wrapped& value) { return {value.value}; }
+    static intrlay::Expected<void, intrlay::DecodeError> validate(float value) {
+        if (value < 0) return intrlay::Unexpected{intrlay::DecodeError::InvalidValue};
+        return {};
+    }
+    static external::Wrapped from(float value) { return {value}; }
 };
 
 template<> struct intrlay::Adapter<external::Endpoints> {
     using schema_type = std::variant<external::Vector3, external::Vector3>;
     static const schema_type& source(const external::Endpoints& value) { return value.value; }
+    static external::Endpoints from(schema_type value) { return {std::move(value)}; }
+};
+
+template<> struct intrlay::Adapter<external::Timeout> {
+    struct Duration { std::uint64_t seconds; std::uint32_t nanos; };
+    using schema_type = Duration;
+    static const external::Timeout& source(const external::Timeout& value) { return value; }
+    static intrlay::Expected<void, intrlay::DecodeError> validate(const auto& fields) {
+        if (fields.nanos() >= 1'000'000'000) return intrlay::Unexpected{intrlay::DecodeError::InvalidValue};
+        return {};
+    }
+    static external::Timeout from(Duration fields) {
+        if (fields.nanos >= 1'000'000'000) throw std::logic_error("invalid timeout reached from");
+        return {fields.seconds, fields.nanos};
+    }
 };
 
 namespace adapter_fixture {
+struct INTRLAY() Timers {
+    std::vector<std::optional<std::shared_ptr<external::Timeout>>> timers;
+};
 struct INTRLAY() Message {
     external::Pose pose;
     INTRLAY(project = "f32") external::Buffer<external::Vector3> positions;

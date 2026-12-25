@@ -818,5 +818,19 @@ struct Message {
 Here `read_x(&ExternalPosition)` and `read_y(&ExternalPosition)` return `f32`, and
 `make_position(PositionAdapter)` returns `ExternalPosition`. Public fields can be
 read directly instead of providing getters. `from` and `getter` require a remote
-struct adapter; `with` selects that adapter for a field. The adapter can carry the
+struct adapter. `with` selects that adapter for a field. The adapter can carry the
 same transparent, alignment, and target API annotations as other records.
+
+For a remote enum, mirror the native variant names and payload shapes. The
+derive matches and constructs the native variants directly. The mirror defines
+the wire tags and can select a codec for each payload field.
+
+When only some combinations of fields are valid, add `validate = check_position`
+to the remote struct adapter. The hook takes `&PositionAdapterFields<'_>` with each
+field's checked, read-only view and returns `Result<(), intrlay::DecodeError>`.
+It runs before checked view construction or native conversion. After success,
+`from` must be able to construct the native value. Unchecked callers must satisfy
+the same constraints themselves.
+
+For a validated adapter, replace a fixed-size value as a whole. Individual
+setters and mutable child views could invalidate a constraint across fields.

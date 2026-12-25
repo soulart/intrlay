@@ -67,10 +67,12 @@ macro_rules! tuple {
         // SAFETY: Every operation uses declaration-ordered wire offsets and the
         // constituent codecs. No assumption is made about Rust's tuple layout.
         unsafe impl<$($codec: Intrlay),+> Intrlay for ($($codec,)+) {
+            const FORWARDS_VALIDATION: bool = true;
             type Value = ($($codec::Value,)+);
             type View<'a> = ValueView<Self, &'a [u8]>;
             type ViewMut<'a> = ValueView<Self, &'a mut [u8]>;
             const LAYOUT: Layout = record(&[$($codec::LAYOUT),+], 1);
+            const VALIDATE_AFTER_COPY: bool = false $(|| $codec::VALIDATE_AFTER_COPY)+;
             const ALL_BITS_VALID: bool = true $(&& $codec::ALL_BITS_VALID)+;
             const ZEROABLE: bool = true $(&& $codec::ZEROABLE)+;
             const HAS_PAYLOAD: bool = false $(|| $codec::HAS_PAYLOAD)+;
