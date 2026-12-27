@@ -145,7 +145,7 @@ struct EncodingCodec {
         } else Derived::measure_source(value, cursor);
     }
     template<EncodeSourceFor<Derived> V>
-    static void write(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(detail::CodecSource<Derived, V>::is_nothrow
             && noexcept(Derived::write_source(bytes, offset,
                 std::declval<const typename detail::CodecSource<Derived, V>::type&>(), cursor))) {
@@ -172,7 +172,7 @@ struct ScalarCodec : EncodingCodec<ScalarCodec<T, Storage>> {
     template<EncodeSourceFor<ScalarCodec> V>
     static void measure_source(const V&, detail::Cursor&) {}
     template<EncodeSourceFor<ScalarCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor&) noexcept {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto&) noexcept {
         detail::store<Storage>(bytes, offset, static_cast<Storage>(value));
     }
 };
@@ -187,7 +187,7 @@ struct UnitCodec : EncodingCodec<UnitCodec> {
     template<EncodeSourceFor<UnitCodec> V>
     static void measure_source(const V&, detail::Cursor&) {}
     template<EncodeSourceFor<UnitCodec> V>
-    static void write_source(std::span<std::byte>, std::size_t, const V&, detail::Cursor&) noexcept {}
+    static void write_source(std::span<std::byte>, std::size_t, const V&, detail::WriteCursor auto&) noexcept {}
 };
 
 struct StringCodec : EncodingCodec<StringCodec> {
@@ -201,7 +201,7 @@ struct StringCodec : EncodingCodec<StringCodec> {
     static void measure_source(std::string_view value, detail::Cursor& cursor) {
         cursor.reserve(value.size(), 1);
     }
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, std::string_view value, detail::Cursor& cursor) {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, std::string_view value, detail::WriteCursor auto& cursor) {
         const auto payload = cursor.reserve(bytes, value.size(), 1);
         detail::reference(bytes, offset, payload);
         detail::store<std::uint32_t>(bytes, offset + 4, static_cast<std::uint32_t>(value.size()));
@@ -216,7 +216,7 @@ struct StringCodec : EncodingCodec<StringCodec> {
     }
     template<class V>
     requires requires(const V& value) { std::string_view(value.data(), value.size()); }
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor) {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor) {
         write_source(bytes, offset, std::string_view(value.data(), value.size()), cursor);
     }
 };
@@ -239,7 +239,7 @@ struct FieldCodec : EncodingCodec<FieldCodec<Offset, Codec, Get>> {
         Codec::measure(Get(value), cursor);
     }
     template<EncodeSourceFor<FieldCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(noexcept(Codec::write(bytes, offset + Offset, Get(value), cursor))) {
         Codec::write(bytes, offset + Offset, Get(value), cursor);
     }
@@ -263,7 +263,7 @@ struct RecordCodec : EncodingCodec<RecordCodec<Fields...>> {
     template<EncodeSourceFor<RecordCodec> V>
     static void write_source([[maybe_unused]] std::span<std::byte> bytes,
                       [[maybe_unused]] std::size_t offset,
-                      const V& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+                      const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept((noexcept(Fields::write_source(bytes, offset, value, cursor)) && ...)) {
         (Fields::write_source(bytes, offset, value, cursor), ...);
     }
@@ -293,7 +293,7 @@ struct SequenceCodec : EncodingCodec<SequenceCodec<Element, Stride, Alignment>> 
         }
     }
     template<EncodeSourceFor<SequenceCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor) {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor) {
         constexpr bool native_copy = [] {
             if constexpr (std::same_as<V, ZeroedSequence>) return false;
             else return std::ranges::contiguous_range<const V>
@@ -307,7 +307,7 @@ struct SequenceCodec : EncodingCodec<SequenceCodec<Element, Stride, Alignment>> 
         }();
         // Initialize element headers together with any preceding alignment gap.
         // Their out-of-line data and native copies are written without clearing.
-        const auto payload = cursor.reserve<clear_payload>(bytes, detail::array_bytes(count, Stride), Alignment);
+        const auto payload = cursor.template reserve<clear_payload>(bytes, detail::array_bytes(count, Stride), Alignment);
         detail::reference(bytes, offset, payload);
         detail::store<std::uint32_t>(bytes, offset + 4, static_cast<std::uint32_t>(count));
         if constexpr (native_copy) {
@@ -353,7 +353,7 @@ struct ArrayCodec : EncodingCodec<ArrayCodec<Element, Stride, Length>> {
         }
     }
     template<EncodeSourceFor<ArrayCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(nothrow_write<V>()) {
         if constexpr (std::same_as<V, Zeroed>) {
             std::fill_n(bytes.data() + offset, Length * Stride, std::byte{});
@@ -398,7 +398,7 @@ struct OptionalCodec : EncodingCodec<OptionalCodec<Value, PayloadOffset>> {
         }
     }
     template<EncodeSourceFor<OptionalCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(nothrow_write<V>()) {
         if constexpr (std::same_as<std::remove_cv_t<V>, std::nullopt_t>) {
             detail::store<std::uint8_t>(bytes, offset, 0);
@@ -425,8 +425,8 @@ struct BoxCodec : EncodingCodec<BoxCodec<Value, Size, Alignment>> {
         Value::measure(*value, cursor);
     }
     template<EncodeSourceFor<BoxCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor) {
-        const auto payload = cursor.reserve<!detail::fully_writes_header<Value>(Size)>(bytes, Size, Alignment);
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor) {
+        const auto payload = cursor.template reserve<!detail::fully_writes_header<Value>(Size)>(bytes, Size, Alignment);
         detail::reference(bytes, offset, payload);
         Value::write(bytes, payload, *value, cursor);
     }
@@ -443,7 +443,7 @@ struct VariantCodec : Payload, EncodingCodec<VariantCodec<Tag, Payload, AdaptSou
     }
     template<class V>
         requires (Payload::template accepts_source<V>())
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::Cursor& cursor) {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor) {
         detail::store<std::uint32_t>(bytes, offset, Tag);
         Payload::write_source(bytes, offset, value, cursor);
     }
@@ -509,7 +509,7 @@ public:
         }
     }
     template<EncodeSourceFor<EnumCodec> V>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, [[maybe_unused]] detail::Cursor& cursor) {
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const V& INTRLAY_RESTRICT value, [[maybe_unused]] detail::WriteCursor auto& cursor) {
         if constexpr (std::is_enum_v<V>) {
             detail::store<std::uint32_t>(bytes, offset, native_tag(value));
         } else {
@@ -584,15 +584,13 @@ struct ViewFactory {
     template<class V>
         requires EncodeSourceFor<V, Codec>
     static View create_in_place(std::span<std::byte> bytes, const V& value) {
-        const auto size = compute_byte_length(value);
-        if (bytes.size() < size || reinterpret_cast<std::uintptr_t>(bytes.data()) % Alignment != 0)
+        if (bytes.size() < HeaderSize || reinterpret_cast<std::uintptr_t>(bytes.data()) % Alignment != 0)
             throw std::invalid_argument("buffer capacity or alignment");
-        bytes = bytes.first(size);
         if constexpr (!FullyWritten && !detail::fully_writes_header<Codec>(HeaderSize))
             std::fill_n(bytes.data(), HeaderSize, std::byte{});
-        detail::Cursor cursor{HeaderSize};
+        detail::InPlaceCursor cursor{HeaderSize};
         Codec::write(bytes, 0, value, cursor);
-        return View(bytes, 0, detail::Unchecked{});
+        return View(bytes.first(cursor.end), 0, detail::Unchecked{});
     }
 };
 } // namespace intrlay

@@ -12,7 +12,7 @@ const view = WholeChoiceView.create({ kind: 1 /* WholeChoiceKind.Value */, paylo
 assert.deepEqual([...view.storage.bytes], [...readFileSync("target/cpp-metadata/whole.bin")]);
 const alias = new WholeChoiceView(view.storage.bytes);
 assert.equal(alias.value.value, 31);
-assert.equal(alias.value, alias.value);
+assert.notEqual(alias.value, alias.value);
 view.setValue({ value: 41, marker: 43 });
 assert.equal(alias.value.marker, 43);
 view.replace({ kind: 2 /* WholeChoiceKind.Nested */, payload: [41, null] });

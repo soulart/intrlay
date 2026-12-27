@@ -274,7 +274,7 @@ pub fn create_from<C: Intrlay>(
     Ok(buffer)
 }
 
-/// Initializes externally owned storage, retaining all ownership in the caller.
+/// Encodes directly into caller-owned storage without a measurement pass.
 ///
 /// On success, all encoded bytes, including padding and inactive payload storage,
 /// are initialized.
@@ -289,8 +289,8 @@ pub fn create_from<C: Intrlay>(
 /// ```
 ///
 /// # Errors
-/// Returns an error for insufficient/misaligned storage, unsupported sizes, or a
-/// layout that changes during construction. On failure, storage may be partially written.
+/// Returns an error for insufficient or misaligned storage, unsupported sizes,
+/// or invalid input. On failure, storage may be partially written.
 pub fn write_into<C: Intrlay>(
     value: &C::Value,
     bytes: &mut [u8],
@@ -309,26 +309,11 @@ pub fn write_from<C: Intrlay>(
     value: &(impl EncodeSource<C> + ?Sized),
     bytes: &mut [u8],
 ) -> Result<BufferLayout, EncodeError> {
-    let layout = compute_layout_from::<C>(value)?;
-    if bytes.len() < layout.byte_length() {
-        return Err(EncodeError::BufferTooSmall {
-            required: layout.byte_length(),
-            available: bytes.len(),
-        });
-    }
-    if !(bytes.as_ptr() as usize).is_multiple_of(layout.alignment()) {
-        return Err(EncodeError::Misaligned {
-            required: layout.alignment(),
-        });
-    }
-    let bytes = &mut bytes[..layout.byte_length()];
-    if !source_writes_all_bytes::<C, _>(value) {
-        bytes.fill(0);
-    }
-    let mut writer = Writer::new(bytes, C::LAYOUT)?;
+    let mut writer = Writer::in_place(bytes, C::LAYOUT, source_writes_all_bytes::<C, _>(value))?;
     value.write(&mut writer, 0)?;
-    if writer.finish(layout)? {
-        C::validate(bytes, 0).map_err(EncodeError::InvalidValue)?;
+    let (layout, validate) = writer.finish_in_place(C::LAYOUT)?;
+    if validate {
+        C::validate(&bytes[..layout.byte_length()], 0).map_err(EncodeError::InvalidValue)?;
     }
     Ok(layout)
 }
@@ -340,8 +325,8 @@ fn source_writes_all_bytes<C: Intrlay, S: EncodeSource<C> + ?Sized>(_: &S) -> bo
 /// Constructs into external storage and returns its mutable typed projection.
 ///
 /// # Errors
-/// Returns an error for insufficient/misaligned storage, unsupported sizes, or a
-/// layout that changes during construction. On failure, storage may be partially written.
+/// Returns an error for insufficient or misaligned storage, unsupported sizes,
+/// or invalid input. On failure, storage may be partially written.
 pub fn create_in_place<'a, C: Intrlay>(
     value: &C::Value,
     bytes: &'a mut [u8],

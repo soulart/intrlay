@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "target/composition
 from bindings import RenamedListView, ProjectionSetView, WrappedScalarsView, CachedChildrenView, OptionalRootView, CachedRootView, CachedChoiceKind
 from intrlay import Some, zeroed, FloatView
 from bindings import ZeroedArraysInput, ZeroedArraysView
-from bindings import NumericItemsView
+from bindings import NumericItemsView, ReusableBatchInput, ReusableBatchView, ReusableRowInput, SharedView
 from bindings import ContainersView, TupleRootView, TupleTreeView
 from bindings import NumericOwnersInput, NumericOwnersView
 
@@ -27,7 +27,7 @@ owners = NumericOwnersView.create_in_place(memoryview(numeric_owner_backing)[16:
 for owner_name, first in [("boxed", 11), ("vector", 21), ("rc", 31), ("arc", 41)]:
     values = getattr(owners, owner_name)
     assert isinstance(values, memoryview) and values.format == "I"
-    assert values is getattr(owners, owner_name) and values[0] == first
+    assert values is not getattr(owners, owner_name) and values[0] == first
     offset = getattr(owners, owner_name + "_byte_offset")
     assert getattr(owners, owner_name + "_byte_length") == values.nbytes
     values[0] += 1
@@ -205,9 +205,9 @@ assert renamed.items[0].second == 23
 projection = ProjectionSetView.create({"direct": padded(1), "optional": padded(2), "boxed": padded(3), "elements": [padded(4), padded(5)], "read_only": padded(6)})
 for value in [projection.direct, projection.optional, projection.boxed, projection.elements[0], projection.read_only]:
     assert isinstance(value, memoryview) and len(value) == 4
-assert projection.direct is projection.direct
-assert projection.optional is projection.optional
-assert projection.boxed is projection.boxed
+assert projection.direct is not projection.direct
+assert projection.optional is not projection.optional
+assert projection.boxed is not projection.boxed
 assert projection.optional is not None
 projection.optional[0] = 7
 assert projection.optional[0] == 7
@@ -239,10 +239,10 @@ for item in root_items:
     assert root.value is None if item is None else root.value is not None and root.value.value == 9
 
 cached = CachedChildrenView.create({"child": {"value": 1}, "absent": None, "boxed": {"value": 2}, "nested": Some({"value": 3}), "choice": {"kind": CachedChoiceKind.Value, "child": {"value": 4}}})
-assert cached.child is cached.child and cached.child is not None
-assert cached.absent is None and cached.boxed is cached.boxed
-assert cached.nested is cached.nested and cached.nested is not None and cached.nested.value is not None
-assert cached.choice.value_child is cached.choice.value_child and cached.choice.value_child is not None
+assert cached.child is not cached.child and cached.child is not None
+assert cached.absent is None and cached.boxed is not cached.boxed
+assert cached.nested is not cached.nested and cached.nested is not None and cached.nested.value is not None
+assert cached.choice.value_child is not cached.choice.value_child and cached.choice.value_child is not None
 assert cached.choice.value_child.value is not None
 cached.child.value = 21
 cached.nested.value.value = 22
@@ -255,13 +255,59 @@ try:
 except AttributeError:
     pass
 else:
-    raise AssertionError("cached Some payload reference must be read-only")
+    raise AssertionError("Some payload reference must be read-only")
 fresh = CachedChildrenView(cached.storage.bytes)
 assert fresh.nested is not None and fresh.nested.value is not None
 assert cached.nested.value.value == fresh.nested.value.value == 22
 assert bytes(cached.storage.bytes) == before
 print("Python composition regressions passed")
 cached_root = CachedRootView.create({"value": 1})
-assert cached_root.value is cached_root.value and cached_root.value is not None
+assert cached_root.value is not cached_root.value and cached_root.value is not None
 cached_root.value.value = 2
 assert cached_root.value.value == 2
+
+
+def check_rebind() -> None:
+    first_row: ReusableRowInput = dict(values=[10, 20], child=dict(value=1))
+    last_row: ReusableRowInput = dict(values=[30], child=dict(value=2))
+    value: ReusableBatchInput = dict(rows=[first_row, last_row], row=first_row)
+    batch = ReusableBatchView.create(value)
+    destination = bytearray([0xcc]) * (len(batch.storage.bytes) + 8)
+    end = ReusableBatchView.write_into(destination, value)
+    assert end == len(batch.storage.bytes) and destination[:end] == batch.storage.bytes
+    assert destination[end:] == b"\xcc" * 8
+    assert ReusableBatchView.create_in_place(destination, value).storage.bytes == batch.storage.bytes
+    assert SharedView.write_into(destination, dict(value=42)) == SharedView.BYTE_SIZE
+    assert SharedView(destination).value == 42
+    for invalid in (memoryview(destination)[1:], memoryview(destination)[:end - 1]):
+        try:
+            ReusableBatchView.write_into(invalid, value)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("write_into accepted an invalid buffer")
+    rows = batch.rows
+    item = batch.row
+    old_child = item.child
+    old_values = item.values
+    assert item.values is not old_values
+    rows.get_into(1, item)
+    assert list(item.values) == [30] and item.child is not None and item.child.value == 2
+    assert old_child is not None and old_child.value == 1 and list(old_values) == [10, 20]
+    assert batch.row.child is not None and batch.row.child.value == 1
+    other_batch = ReusableBatchView.create(dict(rows=[dict(values=[], child=None)], row=last_row))
+    batch.rebind(other_batch.storage)
+    assert batch.row.child is not None and batch.row.child.value == 2 and len(rows) == 2
+    rows.rebind(other_batch.storage)
+    assert len(rows) == 1
+    rows.get_into(0, item)
+    assert item.child is None and len(item.values) == 0
+    try:
+        rows.get_into(-1, item)
+    except IndexError:
+        pass
+    else:
+        raise AssertionError("get_into accepted a negative index")
+
+
+check_rebind()

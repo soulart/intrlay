@@ -186,9 +186,11 @@ internal sealed partial class Emitter
                 string length = node.Kind == "Sequence" ? "_value.Length" : node.Argument.ToString();
                 if (node.Kind == "Sequence")
                 {
-                    Line($"{(writing ? "int payloadOffset = " : "")}cursor.Reserve(checked({length} * {child.Size}), {child.Alignment});");
-                    if (writing)
+                    string size = $"checked({length} * {child.Size})";
+                    if (!writing) Line($"cursor.Reserve({size}, {child.Alignment});");
+                    else
                     {
+                        ReservePayload(child, size);
                         Reference("payloadOffset");
                         Line($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset + 4), (uint){length});");
                     }
@@ -218,13 +220,17 @@ internal sealed partial class Emitter
                 }
                 else if (node.Kind == "Boxed")
                 {
-                    Line($"{(writing ? "int payloadOffset = " : "")}cursor.Reserve({child.Size}, {child.Alignment});");
                     if (writing)
                     {
+                        ReservePayload(child, child.Size.ToString());
                         Reference("payloadOffset");
                         SourceWrite(child, "buffer", "payloadOffset", "_value", source: true);
                     }
-                    else SourceMeasure(child, "_value", source: true);
+                    else
+                    {
+                        Line($"cursor.Reserve({child.Size}, {child.Alignment});");
+                        SourceMeasure(child, "_value", source: true);
+                    }
                 }
                 else throw new InvalidOperationException("Unsupported source wrapper " + node.Kind);
             }
@@ -268,12 +274,7 @@ internal sealed partial class Emitter
         Line($"public static {view} {Name("create_in_place")}<TInput>(global::System.{(scopedView ? "Span" : "Memory")}<byte> buffer, {passing}TInput value)");
         Line($"    where TInput : struct, {contract}, allows ref struct");
         Open("");
-        Line($"var storage = buffer.Slice(0, {measure}(in value));");
-        if (!node.FullyWritten) Line($"{Bytes("storage")}.Clear();");
-        Line($"var cursor = new global::Intrlay.Cursor({size});");
-        Line($"value.Write({Bytes("storage")}, 0, ref cursor);");
-        if (node.HasPayload) Line("cursor.Finish(storage.Length);");
-        Line($"return new {view}(storage);");
+        InPlaceBody(node, view, customSource: true);
         Close();
     }
 }

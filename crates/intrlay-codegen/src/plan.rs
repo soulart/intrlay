@@ -1,6 +1,5 @@
 mod accessor_requests;
 mod byte_range;
-mod cache;
 mod documentation;
 mod encoding;
 mod flatten;
@@ -14,7 +13,6 @@ mod view_configuration;
 mod view_plan;
 pub use accessor_requests::{AccessorRequest, field_requests, indexed_requests};
 pub use byte_range::ByteRange;
-pub use cache::ViewCache;
 pub use encoding::{EncodingPlan, WriterParameters};
 pub use input_plan::NumericInput;
 pub use mutation::{Mutation, MutationStep};
@@ -46,6 +44,7 @@ pub struct Options {
     pub exposure: Exposure,
     pub explicit_exposure: bool,
     pub generation: ApiGeneration,
+    pub rebind: Option<bool>,
     pub component_accessors: Option<bool>,
     pub byte_range_accessors: Option<bool>,
     pub value_accessors: Option<bool>,
@@ -93,6 +92,7 @@ impl Options {
                 if let Some(setters) = overrides.generate_setters {
                     self.generation.setters = setters;
                 }
+                self.rebind = overrides.generate_rebind.or(self.rebind);
                 if let Some(components) = overrides.generate_component_accessors {
                     self.component_accessors = Some(components);
                 }
@@ -540,23 +540,6 @@ impl TypeGraph {
         }
     }
 
-    pub fn caches_view(&self, id: Id) -> bool {
-        if matches!(self.nodes[id].options.exposure, Exposure::TypedArray(_)) {
-            return true;
-        }
-        if let Some(field) = self.folded_field(id) {
-            return self.caches_view(field.ty);
-        }
-        if self.nodes[id].is_value_enum() {
-            return false;
-        }
-        match self.nodes[id].kind {
-            Kind::Record(_) | Kind::Enum(_) | Kind::Sequence(_) | Kind::Array { .. } => true,
-            Kind::Boxed(value) | Kind::Optional { value, .. } => self.caches_view(value),
-            _ => false,
-        }
-    }
-
     /// Resolves the lane type of a numeric field. `FieldHelpers` separately
     /// checks the explicit opt-in before emitting direct component accessors.
     pub fn component_scalar(&self, field: &Field) -> Option<Scalar> {
@@ -593,15 +576,6 @@ impl TypeGraph {
             return;
         }
         self.include_child_views(id, views);
-    }
-
-    /// Views instantiated by generated accessors, rather than public factories.
-    fn collect_borrowed_views(&self, emitted: &BTreeSet<Id>) -> BTreeSet<Id> {
-        let mut borrowed = BTreeSet::new();
-        for &id in emitted {
-            self.include_child_views(id, &mut borrowed);
-        }
-        borrowed
     }
 
     fn include_child_views(&self, id: Id, views: &mut BTreeSet<Id>) {
@@ -1009,7 +983,21 @@ impl<'a> Builder<'a> {
             // A referenced declaration's child-view defaults belong inside
             // that declaration, not on the accessor which returns it.
             options.view = ViewOptions::default();
-            options.apply(field.targets.get(&self.language), self.language);
+            let target = field.targets.get(&self.language);
+            options.apply(target, self.language);
+            // Frontends normalize the field shorthand before merging language
+            // overrides. A programmatically constructed schema can use it too.
+            if self.language.supports_accessor_generation()
+                && let Some(rebind) = target.and_then(|target| target.generate_rebind)
+            {
+                if options.view.generate_rebind.is_some() {
+                    return Err(GenerateError(format!(
+                        "duplicate generate_rebind on {source}.{}",
+                        field.name
+                    )));
+                }
+                options.view.generate_rebind = Some(rebind);
+            }
             let source_name = if field.name.chars().all(|c| c.is_ascii_digit()) {
                 format!("field_{}", field.name)
             } else {
@@ -1047,7 +1035,7 @@ impl<'a> Builder<'a> {
                 offset: base + offset,
                 docs: field.docs.clone(),
                 options,
-                declared_accessors: accessor_options(field.targets.get(&self.language)),
+                declared_accessors: accessor_options(target),
             });
         }
         Ok(result)
@@ -1071,6 +1059,7 @@ fn accessor_options(options: Option<&TargetOptions>) -> ViewOptions {
     options.map_or_else(ViewOptions::default, |options| ViewOptions {
         generate_getters: options.generate_getters,
         generate_setters: options.generate_setters,
+        generate_rebind: options.generate_rebind,
         generate_component_accessors: options.generate_component_accessors,
         generate_byte_range_accessors: options.generate_byte_range_accessors,
         generate_value_accessors: options.generate_value_accessors,

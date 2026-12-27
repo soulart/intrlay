@@ -94,6 +94,11 @@ an FFI-provided region in place of the allocation above if its lifetime is valid
 [Storage and ownership](../concepts/storage.mdx) shows an aligned slice of a
 larger allocation.
 
+For repeated writes, pass an `EncodingBuffer` from `@intrlay/runtime` to
+`createInPlace` or `writeInto`. It reuses the cursor and numeric views over
+the original byte range. After resizing the underlying buffer, construct a
+new `EncodingBuffer` to use the new range.
+
 ## Composite values
 
 Enums with payloads use a `kind` discriminant whose type is a generated numeric
@@ -124,9 +129,9 @@ for (let index = 0; index < points.length; ++index) {
 
 These field helpers require an in-range integer index.
 
-Composite field getters cache views. They reread presence bits and enum tags so
-that replacement through another view remains observable. Obtain an active child
-again after a variant or presence change; do not retain an inactive payload view.
+Keep a child view in a local variable for repeated reads. To traverse a
+collection with one element view, use [`getInto`](../concepts/storage.mdx#reuse-a-view).
+After a variant or presence change, obtain the active child again.
 
 Numeric sequences and fixed arrays use TypedArrays by default.
 [Projections](../reference/annotations.mdx#projections) can expose records as
@@ -138,7 +143,7 @@ the lower-level representation.
 
 ## Generated API size
 
-`generate_getters`, `generate_setters`, and `create` can omit unused code. These
+`generate_getters`, `generate_setters`, `generate_rebind`, and `create` can omit unused code. These
 are generation controls, not a readonly storage system. Returned TypedArrays
 retain their usual operations. See [Schema annotations](../reference/annotations.mdx)
 for scope, projection, and indexed-access rules.

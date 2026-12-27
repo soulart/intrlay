@@ -95,7 +95,7 @@ assert.equal(rows.rows.getMatrixComponent(0, 15), 16);
 assert.equal(rows.rows.getMatrixComponent(1, 15), 99);
 assert.equal(Object.keys(rows.rows).some(name => name.startsWith("_cached")), false);
 const visible = rows.visible.get(0);
-assert.equal(visible.lanes, visible.lanes);
+assert.notEqual(visible.lanes, visible.lanes);
 assert.equal(visible.getLanesComponent, undefined);
 assert.equal(rows.visible.getLanesComponent, undefined);
 assert.notEqual(rows.visible.getLanes(0), rows.visible.getLanes(0));
@@ -179,7 +179,7 @@ assert.equal(data(arrayChoices).getUint32(arrayChoices.items.getDataRecordsByteO
 const foldedHelpers = api.FoldedHelpersView.create({ samples: [{ lanes: [3, 7] }] });
 assert.deepEqual(foldedHelpers.storage.bytes, bytes("foldedHelpers"));
 assert.equal(foldedHelpers.samples.getLanesComponent(0, 1), 7);
-assert.equal(foldedHelpers.samples, foldedHelpers.samples);
+assert.notEqual(foldedHelpers.samples, foldedHelpers.samples);
 assert.equal(foldedHelpers.samples.get, undefined);
 assert.equal(foldedHelpers.samples.getLanes, undefined);
 foldedHelpers.samples.setLanesComponent(0, 1, 11);

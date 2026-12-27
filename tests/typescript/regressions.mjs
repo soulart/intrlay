@@ -28,8 +28,8 @@ assert.equal(view.absent, null);
 view.three[1] = 20;
 assert.equal(view.three[1], 20);
 assert.throws(() => FixedArraysView.create({ ...input, three: [1, 2] }));
-const cached = AlphaView.create({ values: [1, 2] });
-assert.equal(cached.values, cached.values);
+const collection = AlphaView.create({ values: [1, 2] });
+assert.notEqual(collection.values, collection.values);
 
 function changingValues(first, second) {
     let reads = 0;
@@ -37,26 +37,68 @@ function changingValues(first, second) {
 }
 
 const backing = new Uint8Array(64).fill(0xa5);
-const reusable = new EncodingBuffer(backing.subarray(8, 56));
+const region = backing.subarray(8, 56);
+const reusable = new EncodingBuffer(region);
+assert.equal(reusable.bytes, region);
+const exactRegion = region.subarray(0, 12);
+assert.equal(AlphaView.createInPlace(exactRegion, { values: [11] }).storage.bytes, exactRegion);
+for (const [first, second] of [[[], [42]], [[42], []]]) {
+    assert.throws(() => AlphaView.create(changingValues(first, second)), {
+        name: "RangeError", message: "Intrlay layout changed during construction",
+    });
+}
+assert.equal(AlphaView.create(changingValues([1], [42])).values[0], 42);
 for (const create of [
-    value => AlphaView.create(value),
     value => AlphaView.createInPlace(backing.subarray(8, 56), value),
     value => AlphaView.createInPlace(reusable, value),
 ]) {
-    for (const [first, second] of [[[], [42]], [[42], []]]) {
-        assert.throws(() => create(changingValues(first, second)), {
-            name: "RangeError", message: "Intrlay layout changed during construction",
-        });
+    for (const [first, second] of [[[], [42]], [[42], []], [[1], [42]]]) {
+        const view = create(changingValues(first, second));
+        assert.deepEqual([...view.values], first);
+        assert.equal(view.storage.bytes.byteLength, AlphaView.computeByteLength({ values: first }));
     }
-    // Different values of the same size remain valid, including after a failed write.
-    const equalSize = create(changingValues([1], [42]));
-    assert.equal(equalSize.values.length, 1);
-    assert.equal(equalSize.values[0], 42);
+    assert.throws(() => create({ values: new Array(100).fill(1) }), RangeError);
     const stable = create({ values: [7, 11] });
     assert.equal(stable.values[1], 11);
 }
 assert.ok(backing.subarray(0, 8).every(value => value === 0xa5));
 assert.ok(backing.subarray(56).every(value => value === 0xa5));
+
+// The encoded range and a reusable writer's capacity stay fixed after growth.
+for (const buffer of [
+    new ArrayBuffer(16, { maxByteLength: 24 }),
+    new SharedArrayBuffer(16, { maxByteLength: 24 }),
+]) {
+    const bytes = new Uint8Array(buffer, 4);
+    const direct = AlphaView.createInPlace(bytes, { values: [11] });
+    const target = new EncodingBuffer(bytes);
+    const first = AlphaView.createInPlace(target, { values: [11] });
+    if (buffer instanceof ArrayBuffer) buffer.resize(24);
+    else buffer.grow(24);
+
+    assert.equal(bytes.byteLength, 20);
+    assert.equal(direct.storage.bytes.buffer, buffer);
+    assert.equal(direct.storage.bytes.byteOffset, 4);
+    assert.equal(direct.storage.bytes.byteLength, 12);
+    assert.equal(first.storage.bytes.byteLength, 12);
+    assert.equal(target.bytes.buffer, buffer);
+    assert.equal(target.bytes.byteOffset, 4);
+    assert.equal(target.bytes.byteLength, 12);
+    const larger = { values: [21, 22, 23] };
+    assert.throws(() => AlphaView.createInPlace(target, larger), RangeError);
+    assert.throws(() => AlphaView.writeInto(target, larger), RangeError);
+    assert.equal(AlphaView.writeInto(target, { values: [42] }), 12);
+    assert.deepEqual([...direct.values], [42]);
+    assert.deepEqual([...first.values], [42]);
+
+    assert.deepEqual([...AlphaView.createInPlace(bytes, larger).values], larger.values);
+    const expanded = new EncodingBuffer(bytes);
+    assert.deepEqual([...AlphaView.createInPlace(expanded, larger).values], larger.values);
+    if (buffer instanceof ArrayBuffer) {
+        buffer.resize(16);
+        assert.throws(() => AlphaView.writeInto(expanded, { values: [42] }), RangeError);
+    }
+}
 
 // Typed sources and arbitrary ArrayLike sources retain the same encoding,
 // including borrowed input/output slices with nonzero backing-buffer offsets.

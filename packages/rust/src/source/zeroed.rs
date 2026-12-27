@@ -81,7 +81,7 @@ unsafe impl<C: Intrlay> EncodeSource<Vec<C>> for ZeroedSequence {
                 "sequence elements do not support zero initialization"
             );
         };
-        let target = writer.reserve(C::LAYOUT, self.length)?;
+        let target = writer.reserve_region(C::LAYOUT, self.length, true)?;
         writer.reference(offset, target)?;
         writer.count(offset + 4, self.length)?;
         writer.zero(target, C::LAYOUT.size() * self.length);

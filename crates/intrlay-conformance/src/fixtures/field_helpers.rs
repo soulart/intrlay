@@ -584,9 +584,12 @@ mod tests {
                     } else if indexed {
                         format!("get{camel}(")
                     } else {
-                        // Ordinary numeric getters cache their typed view, while
-                        // indexed access deliberately has no per-element cache.
-                        format!("_cached{camel}")
+                        let field = format!("{}{}", &camel[..1].to_lowercase(), &camel[1..]);
+                        if language == Language::Dart {
+                            format!("get {field} ")
+                        } else {
+                            format!("get {field}(")
+                        }
                     };
                     assert_eq!(
                         source.contains(&getter),
@@ -747,7 +750,7 @@ mod tests {
                     let collection = class_source(&source, "IntrlaySequenceOfInheritedElementView");
                     let (navigation, element_getter, names) = match language {
                         Language::Python => ("def rows(", "def __getitem__(", NameCase::SnakeCase),
-                        Language::Dart => ("get rows =>", "operator [](", NameCase::CamelCase),
+                        Language::Dart => ("get rows ", "operator [](", NameCase::CamelCase),
                         _ => ("get rows()", "public get(", NameCase::CamelCase),
                     };
                     let context = format!("{language:?}, {exposure:?}, overrides={overrides}");

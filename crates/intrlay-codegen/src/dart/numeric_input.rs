@@ -93,7 +93,7 @@ pub(super) fn write(
         let layout = plan.nodes[element].layout;
         writeln!(
             output,
-            "  final payloadOffset = cursor.reserve(count * {}, {});\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, count);",
+            "  final payloadOffset = cursor.reserve(count * {}, {}, clearPayload: false);\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, count);",
             layout.size(),
             layout.alignment()
         )?;

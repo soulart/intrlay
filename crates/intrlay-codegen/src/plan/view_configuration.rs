@@ -353,6 +353,7 @@ fn inherit_inline(options: &mut Options, parent: AccessorRequest) {
 }
 
 fn apply(options: &mut Options, configuration: &ViewOptions) {
+    options.rebind = configuration.generate_rebind.or(options.rebind);
     if let Some(getters) = configuration.generate_getters {
         options.generation.getters = getters;
     }

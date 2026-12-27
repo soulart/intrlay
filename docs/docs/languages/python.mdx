@@ -121,9 +121,11 @@ points = drawing.points
 total_x = sum(points.get_x(index) for index in range(len(points)))
 ```
 
-Composite properties cache child views. Nullable values normally use `None`;
-nested optional states use a `Some` wrapper where a second presence level is
-necessary. Enum and optional getters reread active state after replacement.
+Keep a child view in a local variable for repeated reads. Use
+[`get_into`](../concepts/storage.mdx#reuse-a-view) to reuse an element view.
+Nullable values normally use `None`. Nested optional states use a `Some` wrapper
+where a second presence level is necessary. Obtain the active child again
+after a variant or presence change.
 
 Strings are decoded when read, so direct access to an encoded value does not
 imply that every Python result is allocation-free. Use the

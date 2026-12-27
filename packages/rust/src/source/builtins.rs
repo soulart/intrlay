@@ -40,7 +40,7 @@ unsafe impl EncodeSource<String> for str {
         Ok(())
     }
     fn write(&self, writer: &mut Writer<'_>, offset: usize) -> Result<(), EncodeError> {
-        let target = writer.reserve(crate::layout::Layout::new(1, 1), self.len())?;
+        let target = writer.reserve_region(crate::layout::Layout::new(1, 1), self.len(), true)?;
         writer.reference(offset, target)?;
         writer.count(offset + 4, self.len())?;
         writer.write(target, self.as_bytes());
@@ -65,7 +65,7 @@ unsafe impl<C: Intrlay, S: EncodeSource<C>> EncodeSource<Vec<C>> for [S] {
         Ok(())
     }
     fn write(&self, writer: &mut Writer<'_>, offset: usize) -> Result<(), EncodeError> {
-        let target = writer.reserve(C::LAYOUT, self.len())?;
+        let target = writer.reserve_region(C::LAYOUT, self.len(), S::WRITES_FIXED_LAYOUT)?;
         writer.reference(offset, target)?;
         writer.count(offset + 4, self.len())?;
         write_elements::<C, S>(self, writer, target)

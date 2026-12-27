@@ -5,16 +5,16 @@
 
 mod field_helpers;
 mod policy;
+mod view_storage;
 pub use field_helpers::FieldHelpers;
 pub use policy::{AccessorContext, ApiPolicy, DefaultApi, ViewName};
+pub use view_storage::ViewStorage;
 
 use intrlay_schema::ApiGeneration;
 
 use crate::{
     GenerateError,
-    plan::{
-        Field, Id, Mutation, Node, TypeGraph, Variant, ViewCache, field_requests, indexed_requests,
-    },
+    plan::{Field, Id, Kind, Mutation, Node, TypeGraph, Variant, field_requests, indexed_requests},
     symbols,
 };
 
@@ -42,8 +42,6 @@ pub struct Accessor {
     pub setter: Option<Setter>,
     pub mutable: Option<String>,
     pub replace: Option<String>,
-    pub cache: Option<ViewCache>,
-    pub loader: Option<String>,
     pub helpers: FieldHelpers,
 }
 
@@ -72,8 +70,6 @@ impl Accessor {
             plan,
             &mut accessor,
             AccessorContext {
-                ty: field.ty,
-                exposure: field.options.exposure,
                 variant,
                 root: false,
             },
@@ -101,8 +97,6 @@ impl Accessor {
             plan,
             &mut accessor,
             AccessorContext {
-                ty: id,
-                exposure: node.options.exposure,
                 variant: None,
                 root: true,
             },
@@ -155,8 +149,6 @@ impl Accessor {
                 mutation,
             }
         });
-        let cache = (getter && !plan.backend.language.has_value_types() && plan.caches_view(id))
-            .then(|| plan.view_cache(id, &name, tagged));
         Self {
             mutable: None,
             replace: None,
@@ -164,8 +156,6 @@ impl Accessor {
             generation,
             getter,
             setter,
-            cache,
-            loader: None,
             helpers: FieldHelpers::default(),
         }
     }
@@ -188,15 +178,6 @@ impl Accessor {
             {
                 members.push((&setter.name, "field setter"));
             }
-        }
-        if let Some(cache) = &self.cache {
-            members.push((&cache.value, "cached child view"));
-            if let Some(state) = &cache.state {
-                members.push((state, "cached child discriminant"));
-            }
-        }
-        if let Some(loader) = &self.loader {
-            members.push((loader, "cached child loader"));
         }
         members.extend(self.helpers.declarations(read_only));
         members
@@ -269,22 +250,76 @@ fn field_value_generation(
     selected
 }
 
+/// An element getter can reuse a destination when it always returns a view.
+/// Transparent fields are inline and each Box adds a relative pointer.
+/// Optional elements retain their normal nullable getter.
+pub struct RebindTarget {
+    pub id: Id,
+    pub indirections: usize,
+}
+
+impl RebindTarget {
+    fn resolve(plan: &TypeGraph, mut id: Id) -> Option<Self> {
+        let mut indirections = 0;
+        let mut exposure = plan.nodes[id].options.exposure;
+        // Recursive boxed aliases need not lead to a view.
+        for _ in 0..plan.nodes.len() {
+            let node = &plan.nodes[id];
+            if matches!(exposure, intrlay_schema::Exposure::TypedArray(_)) || node.is_value_enum() {
+                return None;
+            }
+            if let Some(field) = plan.folded_field(id) {
+                id = field.ty;
+                exposure = field.options.exposure;
+            } else if let Kind::Boxed(value) = node.kind {
+                id = value;
+                exposure = plan.nodes[id].options.exposure;
+                indirections += 1;
+            } else {
+                return matches!(
+                    node.kind,
+                    Kind::Record(_) | Kind::Enum(_) | Kind::Sequence(_) | Kind::Array { .. }
+                )
+                .then_some(Self { id, indirections })
+                .filter(|_| node.options.emits_rebind());
+            }
+        }
+        None
+    }
+}
+
 /// Element access shared by collection emission and target-specific name checks.
 /// Backends choose named methods, operators, or language-defined special methods.
 pub struct CollectionAccessors {
     pub getter: bool,
+    pub get_into: Option<RebindTarget>,
     pub setter: Option<Mutation>,
 }
 
 impl CollectionAccessors {
     pub fn new(plan: &TypeGraph, owner: &Node, element: Id) -> Self {
         let generation = owner.options.value_generation();
+        // Reuse must be requested by a use that actually gets the element.
+        // A separate indexed-only use cannot enable getInto on its own.
+        let mut getter = false;
+        let mut reuse = false;
+        if owner.options.exposure != intrlay_schema::Exposure::IndexedOnly {
+            for request in owner.options.view_requests() {
+                if request.elements()
+                    && needs_navigation_getter(plan, element, request.value_generation())
+                {
+                    getter = true;
+                    reuse |= request.rebind;
+                }
+            }
+        }
         Self {
-            getter: owner.options.exposure != intrlay_schema::Exposure::IndexedOnly
-                && owner.options.view_requests().any(|request| {
-                    request.elements()
-                        && needs_navigation_getter(plan, element, request.value_generation())
-                }),
+            getter,
+            get_into: if reuse && !plan.backend.language.has_value_types() {
+                RebindTarget::resolve(plan, element)
+            } else {
+                None
+            },
             setter: generation.setters.then(|| plan.mutation(element)).flatten(),
         }
     }

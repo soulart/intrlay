@@ -31,13 +31,13 @@ void main() {
   check(view.items.getChild(0)!.value!.value == 11);
   check(view.items.getProjected(0)!.value![0] == 12.0);
   final cached = view.cached;
-  check(identical(cached, view.cached));
+  check(!identical(cached, view.cached));
   cached!.value!.value = 23;
   check(FixtureView(view.storage.bytes).cached!.value!.value == 23);
   check(view.projected!.value![0] == 14.0);
-  check(identical(view.projected, view.projected));
+  check(!identical(view.projected, view.projected));
   check(view.lanes.length == 8 && view.lanes[0] == 15 && view.lanes[4] == 16);
-  check(identical(view.lanes, view.lanes));
+  check(!identical(view.lanes, view.lanes));
   check(view.choice.selectedScalar!.value!.value == 17);
   check(view.choice.selectedChild!.value!.value!.value == 18);
   check(view.inactive.selectedChild == null);
@@ -45,7 +45,7 @@ void main() {
   check(noPayload.selectedChild != null && noPayload.selectedChild!.value == null);
   final noInner = ChoiceView.create(ChoiceSelectedInput(scalar: Some(null), child: Some(null)));
   check(noInner.selectedChild!.value!.value == null);
-  check(identical(noInner.selectedChild, noInner.selectedChild));
+  check(!identical(noInner.selectedChild, noInner.selectedChild));
   check(view.empty.isEmpty && view.emptyItems.isEmpty);
   check(view.before == 19 && view.after == 20 && view.readOnly!.value == 21);
   view.setDeep(31);
@@ -56,9 +56,9 @@ void main() {
   check(view.values[0] == 33 && view.items[0].scalar == 34);
   check(DeepRootView.create(35).value == 35);
   final root = CachedRootView.create(Some(ChildInput(value: 36)));
-  check(identical(root.value, root.value));
+  check(!identical(root.value, root.value));
   check(root.value!.value!.value == 36);
   check(CachedRootView.create(null).value == null);
   check(CachedRootView.create(Some(null)).value!.value == null);
-  print('Dart reference loads: values, mutation, cache identity, and bytes passed');
+  print('Dart reference loads: values, mutation, independent views, and bytes passed');
 }

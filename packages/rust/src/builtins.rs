@@ -237,7 +237,7 @@ unsafe impl Intrlay for String {
         Ok(())
     }
     fn write(value: &Self, writer: &mut Writer<'_>, offset: usize) -> Result<(), EncodeError> {
-        let target = writer.reserve(Layout::new(1, 1), value.len())?;
+        let target = writer.reserve_region(Layout::new(1, 1), value.len(), true)?;
         writer.reference(offset, target)?;
         writer.count(offset + 4, value.len())?;
         writer.write(target, value.as_bytes());
@@ -376,7 +376,7 @@ pub(crate) fn write_sequence<C: Intrlay>(
     writer: &mut Writer<'_>,
     offset: usize,
 ) -> Result<(), EncodeError> {
-    let target = writer.reserve(C::LAYOUT, values.len())?;
+    let target = writer.reserve_region(C::LAYOUT, values.len(), C::WRITES_FIXED_LAYOUT)?;
     writer.reference(offset, target)?;
     writer.count(offset + 4, values.len())?;
     if C::NATIVE_LAYOUT {
@@ -601,7 +601,7 @@ unsafe impl<C: Intrlay> Intrlay for Box<C> {
         writer: &mut Writer<'_>,
         offset: usize,
     ) -> Result<(), EncodeError> {
-        let target = writer.reserve(C::LAYOUT, 1)?;
+        let target = writer.reserve_region(C::LAYOUT, 1, C::WRITES_FIXED_LAYOUT)?;
         writer.reference(offset, target)?;
         C::write(value, writer, target)
     }

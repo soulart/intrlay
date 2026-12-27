@@ -1,7 +1,7 @@
 """Typed factories for built-in property descriptors over Intrlay storage.
 
 Descriptors and accessor closures are created once, when a view class is defined.
-Instances retain only their shared storage, byte offset, and declared cache slots.
+Each access reads from the view's current storage and byte offset.
 """
 from __future__ import annotations
 

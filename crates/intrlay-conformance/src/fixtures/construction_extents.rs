@@ -32,7 +32,12 @@ fn dynamic_factories_check_the_final_extent(fixtures: &mut Fixtures) -> Result<(
     registry.export::<Counted>("Counted");
     let schema = registry.finish();
     for (language, extension, check) in [
-        (Language::Python, "py", "check_extent=True"),
+        (Language::Python, "py", "cursor.finish(size)"),
+        (
+            Language::TypeScript,
+            "ts",
+            "cursor.finish(bytes.byteLength)",
+        ),
         (
             Language::Dart,
             "dart",
@@ -44,7 +49,19 @@ fn dynamic_factories_check_the_final_extent(fixtures: &mut Fixtures) -> Result<(
         fixtures.insert(directory.join(format!("bindings.{extension}")), source)?;
         let mut fixed = Registry::new();
         fixed.export::<Empty>("Empty");
-        assert!(!generate(&fixed.finish(), language)?.contains(check));
+        let fixed_source = generate(&fixed.finish(), language)?;
+        assert!(!fixed_source.contains(check));
+        for allocation in [
+            "new intrlay.Cursor(",
+            "intrlay.Cursor(",
+            "intrlay.Cursor.inPlace(",
+            "intrlay.beginWrite(",
+        ] {
+            assert!(
+                !fixed_source.contains(allocation),
+                "{language:?} allocated a cursor for an inline value"
+            );
+        }
     }
     Ok(())
 }

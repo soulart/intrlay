@@ -259,7 +259,12 @@ fn generated_members_keep_explicit_names_and_standard_library_members(
         assert!(!source.contains("$["));
         assert!(source.contains("Static_CreateInPlace"));
         assert!(source.contains("BYTE_SIZE"));
-        assert!(source.contains("_Offset"));
+        let offset = if language == Language::TypeScript {
+            "private _offset:"
+        } else {
+            "_Offset"
+        };
+        assert!(source.contains(offset));
         assert!(!source.contains("reserve_instance"));
         assert!(source.contains("literalName"));
         if language == Language::CSharp {

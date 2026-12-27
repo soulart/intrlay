@@ -13,6 +13,7 @@ void check(bool value) { if (!value) throw StateError('composition regression');
 Float32List padded(double value) => Float32List.fromList([value, 0, 0, 0]);
 
 void main() {
+  checkRebind();
   checkNumericOwners();
   final containers = ContainersView.create(ContainersInput(
     label: 'containers 🦀', items: [(11, 'first'), (22, 'second')], pair: (7, 91),
@@ -88,7 +89,7 @@ void main() {
   for (final value in [p.direct, p.optional, p.boxed, p.elements[0], p.readOnly]) {
     check(value is Float32List && value.length == 4);
   }
-  check(identical(p.direct, p.direct) && identical(p.optional, p.optional) && identical(p.boxed, p.boxed));
+  check(!identical(p.direct, p.direct) && !identical(p.optional, p.optional) && !identical(p.boxed, p.boxed));
   p.optional![0] = 7;
   check(p.optional![0] == 7);
   p.setDirect(padded(8));
@@ -106,13 +107,13 @@ void main() {
     check(item == null ? root.value == null : root.value != null && root.value!.value == 9);
   }
   final c = CachedChildrenView.create(const CachedChildrenInput(child: SharedInput(value: 1), absent: null, boxed: SharedInput(value: 2), nested: Some(SharedInput(value: 3)), choice: CachedChoiceValueInput(child: SharedInput(value: 4))));
-  check(identical(c.child, c.child) && identical(c.boxed, c.boxed) && identical(c.nested, c.nested));
-  check(identical(c.choice.valueChild, c.choice.valueChild));
+  check(!identical(c.child, c.child) && !identical(c.boxed, c.boxed) && !identical(c.nested, c.nested));
+  check(!identical(c.choice.valueChild, c.choice.valueChild));
   c.child!.value = 21; c.nested!.value!.value = 22; c.choice.valueChild!.value!.value = 23;
   check(c.child!.value == 21 && c.nested!.value!.value == 22 && c.choice.valueChild!.value!.value == 23);
   print('Dart composition regressions passed');
   final root = CachedRootView.create(const SharedInput(value: 1));
-  check(identical(root.value, root.value));
+  check(!identical(root.value, root.value));
   root.value!.value = 2;
   check(root.value!.value == 2);
 }
@@ -146,7 +147,7 @@ void checkNumericOwners() {
     values[i][0] += 1;
     check(owners.storage.data.getUint32(offsets[i], Endian.little) == 12 + 10 * i);
   }
-  check(identical(owners.boxed, owners.boxed));
+  check(!identical(owners.boxed, owners.boxed));
   check(owners.empty.isEmpty && owners.emptyByteLength == 0);
   check(owners.optional![1] == 52 && owners.absent == null);
   check(owners.nested[0][1] == 62 && owners.nested[1].isEmpty);
@@ -237,4 +238,43 @@ void checkNestedEnums() {
   check(reopened.states[0] == enums.PaddedState.Last && reopened.indexed.getState(0) == enums.PaddedState.Last);
   check(reopened.indexed.getOptional(0) == enums.PaddedState.Middle && reopened.readOnly == enums.PaddedState.Middle);
   check(reopened.projected[4] == enums.PaddedState.Middle.tag);
+}
+
+void checkRebind() {
+  const first = ReusableRowInput(values: intrlay.SequenceInput.from([10, 20]), child: SharedInput(value: 1));
+  const last = ReusableRowInput(values: intrlay.SequenceInput.from([30]), child: SharedInput(value: 2));
+  const value = ReusableBatchInput(rows: [first, last], row: first);
+  final batch = ReusableBatchView.create(value);
+  final expected = batch.storage.bytes;
+  final destination = Uint8List(expected.length + 8)..fillRange(0, expected.length + 8, 0xcc);
+  final end = ReusableBatchView.writeInto(destination, value);
+  check(end == expected.length && destination.skip(end).every((byte) => byte == 0xcc));
+  for (var i = 0; i < end; ++i) {
+    check(destination[i] == expected[i]);
+  }
+  check(ReusableBatchView.createInPlace(destination, value).storage.bytes.length == end);
+  check(SharedView.writeInto(destination, const SharedInput(value: 42)) == SharedView.byteSize);
+  check(SharedView(destination).value == 42);
+  for (final invalid in [Uint8List.sublistView(destination, 1), Uint8List.sublistView(destination, 0, end - 1)]) {
+    try {
+      ReusableBatchView.writeInto(invalid, value);
+      throw StateError('writeInto accepted an invalid buffer');
+    } on ArgumentError { /* Expected capacity or alignment rejection. */ }
+  }
+  final rows = batch.rows;
+  final item = batch.row;
+  final oldChild = item.child;
+  final oldValues = item.values;
+  check(!identical(item.values, oldValues));
+  rows.getInto(1, item);
+  check(item.values.single == 30 && item.child!.value == 2);
+  check(oldChild!.value == 1 && oldValues.first == 10 && batch.row.child!.value == 1);
+  const empty = ReusableRowInput(values: intrlay.SequenceInput.from([]), child: null);
+  final other = ReusableBatchView.create(const ReusableBatchInput(rows: [empty], row: last));
+  batch.rebind(other.storage);
+  check(batch.row.child!.value == 2 && rows.length == 2);
+  rows.rebind(other.storage);
+  check(rows.length == 1);
+  rows.getInto(0, item);
+  check(item.values.isEmpty && item.child == null);
 }

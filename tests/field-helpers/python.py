@@ -91,7 +91,7 @@ rows.rows.set_boxed_component(1, 0, 71)
 assert rows.rows.get_matrix_component(0, 15) == 16
 assert rows.rows.get_matrix_component(1, 15) == 99
 visible = rows.visible[0]
-assert visible.lanes is visible.lanes
+assert visible.lanes is not visible.lanes
 assert not hasattr(visible, "get_lanes_component")
 assert not hasattr(rows.visible, "get_lanes_component")
 assert rows.visible.get_lanes(0) is not rows.visible.get_lanes(0)
@@ -167,7 +167,7 @@ assert u32(array_choices, array_choices.items.get_data_records_byte_offset(1)) =
 folded_helpers = FoldedHelpersView.create({"samples": [{"lanes": [3, 7]}]})
 assert folded_helpers.storage.bytes == encoded("foldedHelpers")
 assert folded_helpers.samples.get_lanes_component(0, 1) == 7
-assert folded_helpers.samples is folded_helpers.samples
+assert folded_helpers.samples is not folded_helpers.samples
 assert not hasattr(folded_helpers.samples, "__getitem__")
 assert not hasattr(folded_helpers.samples, "get_lanes")
 folded_helpers.samples.set_lanes_component(0, 1, 11)

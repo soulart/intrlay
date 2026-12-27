@@ -26,6 +26,7 @@ pub struct Attributes {
     pub projection: Option<Exposure>,
     pub generate_getters: Option<bool>,
     pub generate_setters: Option<bool>,
+    pub generate_rebind: Option<bool>,
     pub generate_component_accessors: Option<bool>,
     pub generate_byte_range_accessors: Option<bool>,
     pub generate_value_accessors: Option<bool>,
@@ -44,6 +45,7 @@ pub struct ApiAttributes {
     pub name: Option<String>,
     pub generate_getters: Option<bool>,
     pub generate_setters: Option<bool>,
+    pub generate_rebind: Option<bool>,
     pub generate_component_accessors: Option<bool>,
     pub generate_byte_range_accessors: Option<bool>,
     pub generate_value_accessors: Option<bool>,
@@ -130,6 +132,7 @@ impl Attributes {
                     }
                     "generate_getters" => options.generate_getters = Some(meta.value()?.parse::<syn::LitBool>()?.value),
                     "generate_setters" => options.generate_setters = Some(meta.value()?.parse::<syn::LitBool>()?.value),
+                    "generate_rebind" => options.generate_rebind = Some(meta.value()?.parse::<syn::LitBool>()?.value),
                     "generate_component_accessors" => options.generate_component_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
                     "generate_byte_range_accessors" => options.generate_byte_range_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
                     "generate_value_accessors" => options.generate_value_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
@@ -147,6 +150,12 @@ impl Attributes {
                 }
                 Ok(())
             })?;
+        }
+        if scope == Scope::Field {
+            field_rebind(&mut options.generate_rebind, &mut options.view)?;
+            for api in options.languages.values_mut() {
+                field_rebind(&mut api.generate_rebind, &mut api.view)?;
+            }
         }
         options.check_consistency()?;
         Ok(options)
@@ -194,6 +203,9 @@ impl Attributes {
             let mutators = reference_target
                 .then(|| api.generate_setters.or(self.generate_setters))
                 .flatten();
+            let rebind = reference_target
+                .then(|| api.generate_rebind.or(self.generate_rebind))
+                .flatten();
             let create = api.create.or(self.create);
             let components = reference_target
                 .then(|| {
@@ -227,6 +239,7 @@ impl Attributes {
                 && projection.is_none()
                 && getters.is_none()
                 && mutators.is_none()
+                && rebind.is_none()
                 && components.is_none()
                 && ranges.is_none()
                 && values.is_none()
@@ -239,6 +252,7 @@ impl Attributes {
             let exposure = exposure_tokens(projection, runtime);
             let getters = optional_bool(getters);
             let mutators = optional_bool(mutators);
+            let rebind = optional_bool(rebind);
             let components = optional_bool(components);
             let ranges = optional_bool(ranges);
             let values = optional_bool(values);
@@ -261,6 +275,7 @@ impl Attributes {
                     exposure: #exposure,
                     generate_getters: #getters,
                     generate_setters: #mutators,
+                    generate_rebind: #rebind,
                     generate_component_accessors: #components,
                     generate_byte_range_accessors: #ranges,
                     generate_value_accessors: #values,
@@ -306,6 +321,7 @@ impl ApiAttributes {
             key.as_str(),
             "generate_getters"
                 | "generate_setters"
+                | "generate_rebind"
                 | "generate_component_accessors"
                 | "generate_byte_range_accessors"
                 | "generate_value_accessors"
@@ -324,6 +340,9 @@ impl ApiAttributes {
             "generate_setters" => {
                 self.generate_setters = Some(meta.value()?.parse::<syn::LitBool>()?.value);
             }
+            "generate_rebind" => {
+                self.generate_rebind = Some(meta.value()?.parse::<syn::LitBool>()?.value);
+            }
             "generate_component_accessors" => {
                 self.generate_component_accessors =
                     Some(meta.value()?.parse::<syn::LitBool>()?.value);
@@ -339,7 +358,7 @@ impl ApiAttributes {
             "view" => self.view = Some(parse_view(meta)?),
             _ => {
                 return Err(
-                    meta.error("expected name, generate_getters, generate_setters, generate_component_accessors, generate_byte_range_accessors, generate_value_accessors, create, or view")
+                    meta.error("expected name, generate_getters, generate_setters, generate_rebind, generate_component_accessors, generate_byte_range_accessors, generate_value_accessors, create, or view")
                 );
             }
         }
@@ -361,6 +380,21 @@ fn exposure_tokens(exposure: Option<&Exposure>, runtime: &Path) -> TokenStream {
     quote!(::core::option::Option::Some(#value))
 }
 
+// A field requests reuse of the view it returns. Normalize before merging
+// target overrides so both spellings have the same precedence.
+fn field_rebind(flag: &mut Option<bool>, view: &mut Option<ViewOptions>) -> syn::Result<()> {
+    if let Some(value) = flag.take() {
+        let options = view.get_or_insert_default();
+        if options.generate_rebind.replace(value).is_some() {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "duplicate or conflicting generate_rebind option",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_view(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<ViewOptions> {
     let mut result = ViewOptions::default();
     let mut seen = BTreeSet::new();
@@ -374,6 +408,7 @@ fn parse_view(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<ViewOptions>
         let destination = match key.as_str() {
             "generate_getters" => &mut result.generate_getters,
             "generate_setters" => &mut result.generate_setters,
+            "generate_rebind" => &mut result.generate_rebind,
             "generate_component_accessors" => &mut result.generate_component_accessors,
             "generate_byte_range_accessors" => &mut result.generate_byte_range_accessors,
             "generate_value_accessors" => &mut result.generate_value_accessors,
@@ -390,6 +425,7 @@ fn parse_view(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<ViewOptions>
 fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
     let getters = optional_bool(view.generate_getters);
     let setters = optional_bool(view.generate_setters);
+    let rebind = optional_bool(view.generate_rebind);
     let components = optional_bool(view.generate_component_accessors);
     let ranges = optional_bool(view.generate_byte_range_accessors);
     let values = optional_bool(view.generate_value_accessors);
@@ -403,6 +439,7 @@ fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
     quote!(#runtime::schema::ViewOptions {
         generate_getters: #getters,
         generate_setters: #setters,
+        generate_rebind: #rebind,
         generate_component_accessors: #components,
         generate_byte_range_accessors: #ranges,
         generate_value_accessors: #values,
@@ -434,9 +471,10 @@ fn check_scope(meta: &syn::meta::ParseNestedMeta<'_>, key: &str, scope: Scope) -
         | "create" | "unsafe" => scope == Scope::Container,
         "with" | "getter" => scope == Scope::Field,
         "tag" => scope == Scope::Variant,
-        "project" | "generate_component_accessors" | "generate_byte_range_accessors" => {
-            scope != Scope::Variant
-        }
+        "project"
+        | "generate_rebind"
+        | "generate_component_accessors"
+        | "generate_byte_range_accessors" => scope != Scope::Variant,
         _ => true,
     };
     if !valid {

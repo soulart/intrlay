@@ -74,7 +74,7 @@ pub fn validate(generation: &GenerationPlan) -> Result<(), GenerateError> {
     let views = &generation.views.types;
     for &id in &generation.views.emitted {
         declarations.declaration(&views.nodes[id].view_name, "view")?;
-        view_members(views, id)?;
+        view_members(views, id, generation.views.storage[&id])?;
     }
     shared::input_view_aliases(generation, &mut declarations)?;
     shared::codec_helpers(generation, &mut declarations)
@@ -101,9 +101,13 @@ fn native_fields(plan: &TypeGraph, enclosing: &str, fields: &[Field]) -> Result<
     Ok(())
 }
 
-fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
+fn view_members(
+    plan: &TypeGraph,
+    id: Id,
+    storage: crate::api::ViewStorage,
+) -> Result<(), GenerateError> {
     let node = &plan.nodes[id];
-    let mut members = infrastructure(plan, id)?;
+    let mut members = infrastructure(plan, id, storage)?;
     for reference in references::view(plan, id)? {
         // A recursive accessor may refer to its own enclosing class.
         if reference != node.view_name {
@@ -118,8 +122,11 @@ fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
     }
     shared::field_accessors(plan, id, &mut members, false)?;
     match node.kind {
-        Kind::Sequence(_) | Kind::Array { .. } => {
-            // Element operators keep their []/[]= spelling; only length is a named member.
+        Kind::Sequence(element) | Kind::Array { element, .. } => {
+            let api = crate::api::CollectionAccessors::new(plan, node, element);
+            if api.get_into.is_some() {
+                members.runtime_member("get_into", "reusable element getter")?;
+            }
             members.runtime_member("length", "collection length")?;
             shared::indexed_accessors(plan, id, &mut members)
         }
@@ -130,30 +137,34 @@ fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
     }
 }
 
-fn infrastructure(plan: &TypeGraph, id: Id) -> Result<Scope<'_>, GenerateError> {
+fn infrastructure(
+    plan: &TypeGraph,
+    id: Id,
+    storage: crate::api::ViewStorage,
+) -> Result<Scope<'_>, GenerateError> {
     let node = &plan.nodes[id];
     let mut members = inherited_members(plan);
     members.reserve(&node.view_name, "enclosing view type");
     for key in ["byte_size", "alignment", "storage"] {
         members.runtime_member(key, "view infrastructure")?;
     }
+    if node.options.emits_rebind() {
+        members.runtime_member("rebind", "reusable view")?;
+        members.runtime_member("bound_storage", "reusable view storage")?;
+    }
     if node.options.generation.create {
-        for key in ["create", "create_in_place", "compute_byte_length"] {
+        for key in [
+            "create",
+            "create_in_place",
+            "write_into",
+            "compute_byte_length",
+        ] {
             members.runtime_member(key, "view construction")?;
         }
     }
 
-    // Dart omits unused storage to satisfy its analyzer. Use the same semantic
-    // markers as view emission, including zero-sized and omitted accessors.
-    let mut body = String::new();
-    super::view_members(&mut body, plan, id, node)?;
-    if matches!(node.kind, Kind::Sequence(_)) {
-        members.runtime_member("element_count", "cached collection layout")?;
-        if body.contains("$[element_offset]") {
-            members.runtime_member("element_offset", "cached collection layout")?;
-        }
-    } else if body.contains("$[offset]") {
-        members.runtime_member("offset", "view infrastructure")?;
+    for key in storage.fields() {
+        members.runtime_member(key, "view infrastructure")?;
     }
     Ok(members)
 }

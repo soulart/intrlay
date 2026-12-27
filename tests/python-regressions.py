@@ -32,6 +32,7 @@ creation_expected = Path('target/regressions/storage_emission_created.bin').read
 for created in [storage.CreateOnlyView.create(creation_input),
                 storage.CreateOnlyView.create_in_place(bytearray(len(creation_expected)), creation_input)]:
     assert bytes(created.storage.bytes) == creation_expected
+    created.rebind(created.storage, offset=0)
     assert not hasattr(created, '_offset')
     assert not hasattr(created, '__dict__')
 assert not hasattr(storage, 'DisabledNamesView')
@@ -154,7 +155,7 @@ assert len(fixed.four) == 4 and list(fixed.matrix) == [8, 9, 10, 11, 12, 13]
 assert list(fixed.present) == [14, 15, 16] and fixed.absent is None
 fixed.three[1] = 20
 assert fixed.three[1] == 20
-assert a.values is a.values
+assert a.values is not a.values
 print('Python: independent modules, numeric projections, and evaluated annotations passed')
 
 import contracts

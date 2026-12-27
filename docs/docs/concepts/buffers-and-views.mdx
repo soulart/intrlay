@@ -182,7 +182,7 @@ every possible operation is allocation-free.
 | Operation | What happens |
 | --- | --- |
 | Create from an encoding input | Measure, allocate, and encode into new storage. |
-| Create in caller storage | Measure and encode into an existing writable region. |
+| Create in caller storage | Encode once into an existing writable region, checking capacity as needed. |
 | Open a view on encoded bytes | Refer to existing storage; no whole-message decoding. |
 | Read a child or element | Access that part of the same encoding. |
 | Set a scalar | Write its existing encoded field. |

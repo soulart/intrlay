@@ -18,19 +18,31 @@ void main() {
     final EmptyInput? first = grow ? null : const EmptyInput();
     final EmptyInput? second = grow ? const EmptyInput() : null;
     final backing = Uint8List(96)..fillRange(0, 96, 0xa5);
-    for (final create in <ExtentView Function(ExtentInput)>[
-      ExtentView.create,
-      (value) => ExtentView.createInPlace(Uint8List.sublistView(backing, 16, 80), value),
-      (value) => ExtentView.createInPlace(
-          ExtentView.create(const ExtentInput(value: EmptyInput())).storage.bytes, value),
+    var rejected = false;
+    try {
+      ExtentView.create(ChangingExtent(first, second));
+    } on StateError catch (error) {
+      rejected = error.message == 'Intrlay layout changed during construction';
+    }
+    if (!rejected) throw StateError('changed extent was published');
+
+    for (final bytes in [
+      Uint8List.sublistView(backing, 16, 80),
+      ExtentView.create(const ExtentInput(value: EmptyInput())).storage.bytes,
     ]) {
-      var rejected = false;
-      try {
-        create(ChangingExtent(first, second));
-      } on StateError catch (error) {
-        rejected = error.message == 'Intrlay layout changed during construction';
+      final input = ChangingExtent(first, second);
+      final view = ExtentView.createInPlace(bytes, input);
+      if (input.reads != 1 || (view.value == null) != (first == null) ||
+          view.storage.bytes.length != ExtentView.computeByteLength(ExtentInput(value: first))) {
+        throw StateError('in-place creation must consume the input once');
       }
-      if (!rejected) throw StateError('changed extent was published');
+    }
+    try {
+      ExtentView.createInPlace(Uint8List(ExtentView.byteSize),
+          const ExtentInput(value: EmptyInput()));
+      throw StateError('short buffer was accepted');
+    } on ArgumentError {
+      // The empty payload still needs an aligned address after the header.
     }
     if (backing.take(16).any((value) => value != 0xa5) ||
         backing.skip(80).any((value) => value != 0xa5)) {

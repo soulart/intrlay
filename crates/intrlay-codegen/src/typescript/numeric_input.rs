@@ -90,7 +90,7 @@ pub(super) fn write(
         let layout = plan.nodes[element].layout;
         writeln!(
             output,
-            "    const payloadOffset = cursor.reserve(count * {}, {});\n    storage.u32[offset >>> 2] = payloadOffset - offset;\n    storage.u32[(offset >>> 2) + 1] = count;",
+            "    const payloadOffset = cursor.reserve(count * {}, {}, false);\n    storage.u32[offset >>> 2] = payloadOffset - offset;\n    storage.u32[(offset >>> 2) + 1] = count;",
             layout.size(),
             layout.alignment()
         )?;

@@ -86,7 +86,7 @@ concurrent readers and writers in the application; Intrlay does not add locks.
 
 ## Omitting setters only reduces generated code
 
-The `generate_getters`, `generate_setters`, and `create` annotations choose which
+The `generate_getters`, `generate_setters`, `generate_rebind`, and `create` annotations choose which
 APIs are emitted. They do not create a new readonly storage model. A returned
 TypedArray still has its normal mutation operations.
 Use [`view(...)`](../reference/annotations.mdx#child-view-configuration) to configure

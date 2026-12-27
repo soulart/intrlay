@@ -7,6 +7,7 @@ import '../../target/view-configuration/elements.dart' as elements;
 import '../../target/view-configuration/enabled.dart' as enabled;
 import '../../target/view-configuration/filtered.dart' as filtered;
 import '../../target/view-configuration/projections.dart' as projections;
+import '../../target/view-configuration/reuse.dart' as reuse;
 import '../../target/view-configuration/defaults.dart' as defaults;
 import '../../target/view-configuration/flattened.dart' as flattened;
 import '../../target/view-configuration/transparent.dart' as transparent;
@@ -42,6 +43,24 @@ void absent(void Function() action) {
 }
 
 void main() {
+  final policy = reuse.ReusePolicyView.create(const reuse.ReusePolicyInput(
+    points: intrlay.SequenceInput.from([reuse.PointInput(x: 1, y: 2)]),
+    fixed: intrlay.FixedArrayInput.from([
+      reuse.PointInput(x: 3, y: 4),
+      reuse.PointInput(x: 5, y: 6),
+    ]),
+    pinned: intrlay.SequenceInput.from([reuse.PinnedInput(rebind: 7)]),
+  ));
+  absent(() => (policy as dynamic).rebind);
+  absent(() => (policy.points as dynamic).rebind);
+  absent(() => (policy.points as dynamic).getInto);
+  absent(() => (policy.pinned as dynamic).getInto);
+  check(policy.pinned[0].rebind == 7);
+  final reused = policy.points[0];
+  check(reused.x == 1);
+  policy.fixed.getInto(1, reused);
+  check(reused.x == 5);
+
   final sample = read.ReadFrameView(Uint8List.fromList(sampleBytes));
   final points = <dynamic>[
     sample.position, sample.optional!, sample.points[0], sample.fixed[1],

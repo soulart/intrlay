@@ -199,14 +199,6 @@ impl References<'_> {
             self.projected(field.ty, field.options.exposure);
             self.load(field.ty, field.options.exposure, false, false)?;
         }
-        // Cached slots carry annotations even if only a mutator is emitted.
-        if api.cache.is_some() {
-            if variant.is_some() {
-                self.output(field.ty);
-            } else {
-                self.projected(field.ty, field.options.exposure);
-            }
-        }
         if api.setter.is_some() {
             self.mutation(field.ty);
         }

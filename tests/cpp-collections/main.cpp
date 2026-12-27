@@ -82,7 +82,8 @@ struct ElementCount {
 template<class T>
 struct CountedSourceRange : std::span<const T> {
     using std::span<const T>::span;
-    ElementCount size() const { return {std::span<const T>::size()}; }
+    mutable std::size_t size_reads = 0;
+    ElementCount size() const { ++size_reads; return {std::span<const T>::size()}; }
 };
 
 std::vector<std::byte> read_bytes(const std::filesystem::path& path) {
@@ -366,7 +367,7 @@ int main(int argc, char** argv) {
     auto empty_sequence = decltype(view.nested())::create(std::vector<std::array<float, 3>>{});
     assert(empty_sequence.view_unchecked().begin() == empty_sequence.view_unchecked().end());
     empty_sequence.view_unchecked().copy_to(std::span<std::array<float, 3>>{});
-    // Measurement rejects an unrepresentable payload before touching storage.
+    // The first reservation rejects an unrepresentable payload before writing its reference.
     alignas(4) std::array<std::byte, 8> too_small;
     too_small.fill(std::byte{0xa5});
     const auto maximum = std::size_t{UINT32_MAX};
@@ -407,6 +408,16 @@ int main(int argc, char** argv) {
     assert(adl_sequence.view_unchecked().size() == 2 && adl_sequence.view_unchecked().get(1).get(2) == 71);
     auto counted_sequence = decltype(view.nested())::create(CountedSourceRange<std::array<float, 3>>{adl_arrays});
     assert(std::ranges::equal(counted_sequence.bytes(), adl_sequence.bytes()));
+    const CountedSourceRange<std::array<float, 3>> single_pass{adl_arrays};
+    alignas(4) std::array<std::byte, 40> destination;
+    destination.fill(std::byte{0xa5});
+    auto written = decltype(view.nested())::create_in_place(destination, single_pass);
+    assert(single_pass.size_reads == 1 && std::ranges::equal(written.bytes(), adl_sequence.bytes()));
+    assert(destination[written.bytes().size()] == std::byte{0xa5});
+    try {
+        decltype(view.nested())::create_in_place(std::span(destination).first(31), single_pass);
+        assert(false);
+    } catch (const std::invalid_argument&) {}
 
     // Both collection writers pass an lvalue index. Exercise non-native elements
     // so these positive cases reach indexed writing rather than the bulk-copy path.

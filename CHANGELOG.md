@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.11]
+
+- Encode directly into caller-provided buffers in one pass across all six
+  languages. A failed write can leave part of the destination modified.
+- Add `writeInto` in TypeScript and Dart and `write_into` in Python to return
+  the encoded byte count without creating a result view.
+- TypeScript, Dart, and Python getters return fresh child views and numeric
+  arrays over the same bytes. Keep a local reference for repeated reads or
+  reuse a view with `rebind` and `getInto` (`get_into` in Python).
+  Use `generate_rebind = false` to omit these methods.
+- Keep TypeScript in-place results and `EncodingBuffer` capacity within their
+  original byte ranges when the underlying buffer grows.
+
+Regenerate TypeScript, Dart, and Python bindings with the 0.1.11 generator
+when upgrading their runtimes. The wire format is unchanged.
+
 ## [0.1.10]
 
 - Add Rust adapters for `Duration`, numeric wrappers, IP addresses, and socket

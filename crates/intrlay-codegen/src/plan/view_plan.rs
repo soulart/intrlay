@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use intrlay_schema::Exposure;
 
-use crate::GenerateError;
+use crate::{GenerateError, api::ViewStorage};
 
 use super::{
     AccessorPolicy, AccessorRequest, Id, Kind, Options, TypeGraph, accessor_requests::AccessorHints,
@@ -19,7 +19,8 @@ type ProjectionContext = (Id, Exposure, AccessorPolicy, Option<Vec<AccessorReque
 pub struct ViewPlan {
     pub types: TypeGraph,
     pub emitted: BTreeSet<Id>,
-    pub borrowed: BTreeSet<Id>,
+    /// Shared by name validation and binding emission after collection merging.
+    pub storage: BTreeMap<Id, ViewStorage>,
 }
 
 impl ViewPlan {
@@ -53,12 +54,17 @@ impl ViewPlan {
         let mut types = builder.plan;
         let emitted = types.collect_views();
         let emitted = types.merge_collection_views(emitted);
-        let borrowed = types.collect_borrowed_views(&emitted);
         types.document_collections(&emitted);
+        let mut storage = BTreeMap::new();
+        if !types.backend.language.has_value_types() {
+            for &id in &emitted {
+                storage.insert(id, ViewStorage::for_view(&types, id)?);
+            }
+        }
         Ok(Self {
             types,
             emitted,
-            borrowed,
+            storage,
         })
     }
 }

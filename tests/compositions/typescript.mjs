@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { zeroed } from "../../packages/typescript/dist/index.js";
 import { ZeroedArraysView } from "../../target/compositions/bindings.js";
 import { runInNewContext } from "node:vm";
-import { NumericItemsView } from "../../target/compositions/bindings.js";
+import { NumericItemsView, ReusableBatchView, SharedView } from "../../target/compositions/bindings.js";
 import { EncodingBuffer } from "../../packages/typescript/dist/index.js";
 import { RenamedListView, ProjectionSetView, WrappedScalarsView, CachedChildrenView, OptionalRootView, CachedRootView } from "../../target/compositions/bindings.js";
 import { ContainersView, TupleRootView, TupleTreeView } from "../../target/compositions/bindings.js";
@@ -23,7 +23,7 @@ const owners = NumericOwnersView.createInPlace(numericOwnerBacking.subarray(16),
 for (const [name, first] of [["boxed", 11], ["vector", 21], ["rc", 31], ["arc", 41]]) {
     const values = owners[name];
     assert.ok(values instanceof Uint32Array);
-    assert.equal(values, owners[name]);
+    assert.notEqual(values, owners[name]);
     assert.equal(values[0], first);
     assert.equal(owners[`${name}ByteOffset`], values.byteOffset - owners.storage.bytes.byteOffset);
     assert.equal(owners[`${name}ByteLength`], values.byteLength);
@@ -90,9 +90,9 @@ for (const value of [projections.direct, projections.optional, projections.boxed
     assert.ok(value instanceof Float32Array);
     assert.equal(value.length, 4);
 }
-assert.equal(projections.direct, projections.direct);
-assert.equal(projections.optional, projections.optional);
-assert.equal(projections.boxed, projections.boxed);
+assert.notEqual(projections.direct, projections.direct);
+assert.notEqual(projections.optional, projections.optional);
+assert.notEqual(projections.boxed, projections.boxed);
 projections.optional[0] = 7;
 assert.equal(projections.optional[0], 7);
 
@@ -121,11 +121,11 @@ for (const value of [null, { value: null }, { value: 2 }]) {
 }
 
 const cached = CachedChildrenView.create({ child: { value: 1 }, absent: null, boxed: { value: 2 }, nested: { value: { value: 3 } }, choice: { kind: 1 /* CachedChoiceKind.Value */, child: { value: 4 } } });
-assert.equal(cached.child, cached.child);
+assert.notEqual(cached.child, cached.child);
 assert.equal(cached.absent, null);
-assert.equal(cached.boxed, cached.boxed);
-assert.equal(cached.nested, cached.nested);
-assert.equal(cached.choice.valueChild, cached.choice.valueChild);
+assert.notEqual(cached.boxed, cached.boxed);
+assert.notEqual(cached.nested, cached.nested);
+assert.notEqual(cached.choice.valueChild, cached.choice.valueChild);
 cached.child.value = 21;
 cached.nested.value.value = 22;
 cached.choice.valueChild.value = 23;
@@ -133,7 +133,7 @@ assert.equal(cached.child.value, 21);
 assert.equal(cached.nested.value.value, 22);
 assert.equal(cached.choice.valueChild.value, 23);
 const cachedRoot = CachedRootView.create({ value: 1 });
-assert.equal(cachedRoot.value, cachedRoot.value);
+assert.notEqual(cachedRoot.value, cachedRoot.value);
 cachedRoot.value.value = 2;
 assert.equal(cachedRoot.value.value, 2);
 
@@ -182,3 +182,42 @@ const realmBytes = runInNewContext("new Uint8Array(byteLength)", { byteLength: n
 const realmResult = NumericItemsView.createInPlace(realmBytes, input);
 assert.deepEqual([...realmResult.storage.bytes], [...NumericItemsView.create(input).storage.bytes]);
 console.log("TypeScript composition regressions passed");
+
+const firstRow = { values: [10, 20], child: { value: 1 } };
+const lastRow = { values: [30], child: { value: 2 } };
+const batchInput = { rows: [firstRow, lastRow], row: firstRow };
+const batch = ReusableBatchView.create(batchInput);
+for (const [view, value] of [[SharedView, { value: 42 }], [ReusableBatchView, batchInput]]) {
+    const expected = view.create(value).storage.bytes;
+    const destination = new Uint8Array(expected.length + 8);
+    for (const target of [destination, new EncodingBuffer(destination)]) {
+        destination.fill(0xcc);
+        const end = view.writeInto(target, value);
+        assert.equal(end, expected.length);
+        assert.deepEqual(destination.subarray(0, end), expected);
+        assert.ok(destination.subarray(end).every(byte => byte === 0xcc));
+        assert.deepEqual(view.createInPlace(target, value).storage.bytes, expected);
+    }
+    assert.throws(() => view.writeInto(destination.subarray(0, expected.length - 1), value), RangeError);
+    assert.throws(() => view.writeInto(destination.subarray(1), value), RangeError);
+}
+const rows = batch.rows;
+const item = batch.row;
+const oldChild = item.child;
+const oldValues = item.values;
+assert.notEqual(item.values, oldValues);
+rows.getInto(1, item);
+assert.deepEqual([...item.values], [30]);
+assert.equal(item.child.value, 2);
+assert.equal(oldChild.value, 1);
+assert.deepEqual([...oldValues], [10, 20]);
+assert.equal(batch.row.child.value, 1);
+const otherBatch = ReusableBatchView.create({ rows: [{ values: [], child: null }], row: lastRow });
+batch.rebind(otherBatch.storage);
+assert.equal(batch.row.child.value, 2);
+assert.equal(rows.length, 2);
+rows.rebind(otherBatch.storage);
+assert.equal(rows.length, 1);
+rows.getInto(0, item);
+assert.equal(item.child, null);
+assert.equal(item.values.length, 0);

@@ -21,6 +21,15 @@ static class GenericInputTests
         Check(result.Bytes.SequenceEqual(expectedBytes) && buffer[0] == 0xa5 && buffer[^1] == 0xa5,
             "mixed borrowed and zeroed sources match canonical bytes with unaligned storage");
 
+        using var owner = new CountingMemoryManager(new byte[expectedBytes.Length]);
+        var target = owner.Memory;
+        owner.Reset();
+        FlatPacketView.CreateInPlace(target, in expected);
+        Check(owner.SpanReads == 1, "owned input resolves the destination span once");
+        owner.Reset();
+        FlatPacketView.CreateInPlace(target, in mixed);
+        Check(owner.SpanReads == 1, "generic input resolves the destination span once");
+
         var memory = FlatPacketInput.FromSources(23, new ZeroedSequence<VertexInput>(2),
             SequenceInput<float>.From(samples.ToArray()), "mixed", new ZeroedArray<uint>(), true);
         var memoryExpected = new FlatPacketInput(23, new VertexInput[2], samples.ToArray(), "mixed", default, true);
@@ -43,6 +52,17 @@ static class GenericInputTests
         try { FlatPacketView.Create(in badExtent); throw new Exception("invalid extent accepted"); }
         catch (ArgumentException) { }
         try { _ = new ZeroedSequence<float>(-1); throw new Exception("negative extent accepted"); }
+        catch (ArgumentOutOfRangeException) { }
+
+        var reads = new ReadCount();
+        var counted = FlatPacketInput.FromSources(0, new ZeroedSequence<VertexInput>(0),
+            new CountedSource(reads), "", new ZeroedArray<uint>(), false);
+        var destination = new byte[256];
+        destination.AsSpan().Fill(0xa5);
+        var encoded = FlatPacketView.CreateInPlace(destination.AsMemory(), in counted);
+        Check(reads.Value == 1 && encoded.Samples[1] == 2, "in-place write reads a sequence length once");
+        Check(destination[encoded.Bytes.Length] == 0xa5, "in-place write preserves unused capacity");
+        try { FlatPacketView.CreateInPlace(destination.AsMemory(0, encoded.Bytes.Length - 1), in counted); throw new Exception("short buffer accepted"); }
         catch (ArgumentOutOfRangeException) { }
 
         var changed = FlatPacketInput.FromSources(0, new ZeroedSequence<VertexInput>(0),
@@ -93,6 +113,13 @@ static class GenericInputTests
         var input = FlatPacketSpanInput.FromSources(23, new ZeroedSequence<VertexInput>(0),
             new ZeroedSequence<float>(0), default, SequenceSpanInput<uint>.From(color), true);
         return FlatPacketSpanViewReadOnly.CreateInPlace(storage, input);
+    }
+
+    private readonly struct CountedSource(ReadCount count) : ISequenceSource<float>
+    {
+        public static bool IsZeroed => false;
+        public int Length { get { ++count.Value; return 2; } }
+        public ReadOnlySpan<float> Span => [1, 2];
     }
 
     private readonly struct ShrinkingSource(ReadCount count) : ISequenceSource<float>

@@ -19,7 +19,7 @@ assert boxed_alias.value.number == 7
 boxed.set(None)
 assert boxed_alias.value is None
 view.fixed.set_maybe(leaf)
-assert fixed.maybe.number == 7 and fixed.maybe is fixed.maybe
+assert fixed.maybe.number == 7 and fixed.maybe is not fixed.maybe
 view.fixed.set_nested(Some(leaf))
 assert fixed.nested.value.number == 7
 view.fixed.choice.replace(dict(kind=ChoiceKind.Child, leaf=leaf))
@@ -62,4 +62,4 @@ assert len(empty_alias.nested[1]) == 0
 view.fixed.choice.replace(dict(kind=ChoiceKind.EmptyArrays, data=replacement))
 assert fixed.choice.empty_arrays_data.number == 2
 assert alias.before == 123 and alias.after == 456 and alias.text == "preserved"
-print("Python: in-place replacement and shared view caches passed")
+print("Python: in-place replacement and aliased storage passed")

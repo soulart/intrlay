@@ -15,9 +15,18 @@ const bytes = new Uint8Array(byteLength);
 const drawing = DrawingView.createInPlace(bytes, value);
 ```
 
-This form encodes the same message as `create(value)`, but the caller supplies
-the destination. An FFI allocator can supply the region instead. Its owner must
-keep the memory alive throughout construction and every subsequent access.
+Use `computeByteLength` when you need an exact allocation. If you already have
+enough aligned storage, call `createInPlace` directly. It writes in one pass,
+checking capacity as it goes. The returned view covers exactly the encoded
+bytes. Spare capacity remains untouched.
+
+If the caller only needs the encoded length, use `DrawingView.writeInto(bytes, value)`
+in TypeScript and Dart or `DrawingView.write_into(buffer, value)` in Python.
+These methods return the number of bytes written and skip creating a result view.
+
+If writing fails, part of the destination may have changed. Only use the
+message after a successful call. Its owner must keep the memory alive for as
+long as any view needs it.
 
 Measurement includes variable payloads. The fixed `byteSize` constant describes
 the header and is not enough storage for a drawing's title and point collection.
@@ -29,6 +38,39 @@ Borrowed strings, slices, and spans must remain valid and stable through
 measurement and writing. They must not overlap bytes written by the encoder.
 The returned view refers only to the destination; it does not retain the input
 objects. These rules apply to nested inputs and iterator-backed sources too.
+
+## Reuse a view
+
+In TypeScript, Dart, and Python, each access to a child view or numeric array
+creates a new wrapper over the same bytes. Keep the result in a local variable
+for repeated reads.
+When each element is a view, use `getInto(index, result)` (`get_into` in
+Python) to move one view through the collection.
+
+```typescript
+const points = drawing.points;
+if (points.length > 0) {
+    const point = points.get(0);
+    let totalX = point.x;
+    for (let i = 1; i < points.length; ++i) {
+        points.getInto(i, point);
+        totalX += point.x;
+    }
+    console.log(totalX);
+}
+```
+
+Use `point.rebind(storage, byteOffset)` to point at an existing encoding
+directly. The offset defaults to zero and is relative to the supplied
+`Storage`. All references to `point` follow the new binding. Previously
+returned child views and numeric arrays still refer to their original bytes.
+
+When calling `rebind` directly, ensure that the start of the `Storage` region
+and the relative byte offset each satisfy the destination view's alignment.
+For 8-byte alignment, a storage start at byte 4 and an offset of 12 are
+invalid even though they add up to 16. In that case, wrap the region starting
+at byte 16 in a new `Storage` and pass offset zero. `rebind` assumes the caller
+has checked alignment.
 
 ## Align a region inside a larger buffer
 

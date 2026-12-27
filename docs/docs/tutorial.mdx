@@ -164,7 +164,7 @@ for the distinction between replacing a fixed field and rebuilding a message.
 
 ## 6. Choose who allocates
 
-If the caller supplies storage, measure first and initialize that region:
+To allocate exactly enough caller-owned storage, measure before writing:
 
 ```typescript
 const bytes = new Uint8Array(DrawingView.computeByteLength(value));

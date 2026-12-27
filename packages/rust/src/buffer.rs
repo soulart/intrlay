@@ -17,9 +17,9 @@ pub enum EncodeError {
     InvalidValue(crate::DecodeError),
     /// The value exceeds the supported single-buffer size or a `u32` count.
     SizeOverflow,
-    /// The supplied storage cannot hold the complete measured value.
+    /// The supplied storage cannot hold the requested bytes.
     BufferTooSmall {
-        /// Required number of bytes.
+        /// Minimum byte count for the reservation that failed.
         required: usize,
         /// Available number of bytes.
         available: usize,
@@ -282,6 +282,7 @@ pub struct Writer<'a> {
     bytes: &'a mut [MaybeUninit<u8>],
     cursor: SizeCursor,
     validate: bool,
+    clear_reservations: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -304,7 +305,52 @@ impl<'a> Writer<'a> {
             bytes,
             cursor: SizeCursor::new(root)?,
             validate: false,
+            clear_reservations: false,
         })
+    }
+
+    /// Initialize exactly the header and each subsequent reservation. The rest
+    /// of a caller's buffer may contain unrelated data.
+    #[inline]
+    pub(crate) fn in_place(
+        bytes: &'a mut [u8],
+        root: Layout,
+        fully_written: bool,
+    ) -> Result<Self, EncodeError> {
+        if bytes.len() < root.size() {
+            return Err(EncodeError::BufferTooSmall {
+                required: root.size(),
+                available: bytes.len(),
+            });
+        }
+        Self::check_alignment(bytes.as_ptr().addr(), root.alignment())?;
+        let mut writer = Self::new(bytes, root)?;
+        if !fully_written {
+            writer.zero(0, root.size());
+            writer.clear_reservations = true;
+        }
+        Ok(writer)
+    }
+
+    #[inline]
+    pub(crate) fn finish_in_place(self, root: Layout) -> Result<(BufferLayout, bool), EncodeError> {
+        let layout = self.cursor.finish();
+        // The header was checked before writing. Only a stricter payload
+        // alignment can change whether the buffer may back a typed view.
+        if layout.alignment > root.alignment() {
+            Self::check_alignment(self.bytes.as_ptr().addr(), layout.alignment)?;
+        }
+        Ok((layout, self.validate))
+    }
+
+    #[inline]
+    fn check_alignment(address: usize, required: usize) -> Result<(), EncodeError> {
+        // Layout only admits powers of two, including for dynamic reservations.
+        debug_assert!(required.is_power_of_two());
+        if address & (required - 1) != 0 {
+            return Err(EncodeError::Misaligned { required });
+        }
+        Ok(())
     }
 
     /// Defer adapter checks until all fields, payloads and padding are initialized.
@@ -329,6 +375,18 @@ impl<'a> Writer<'a> {
     /// # Errors
     /// Returns an error for unsupported sizes or insufficient supplied storage.
     pub fn reserve(&mut self, layout: Layout, count: usize) -> Result<usize, EncodeError> {
+        self.reserve_region(layout, count, false)
+    }
+
+    /// A complete payload writer can skip clearing its own bytes. Any gap
+    /// introduced by alignment still belongs to the encoding.
+    pub(crate) fn reserve_region(
+        &mut self,
+        layout: Layout,
+        count: usize,
+        fully_written: bool,
+    ) -> Result<usize, EncodeError> {
+        let previous = self.cursor.position;
         let start = self.cursor.reserve(layout, count)?;
         let required = self.cursor.finish().byte_length;
         if required > self.bytes.len() {
@@ -336,6 +394,10 @@ impl<'a> Writer<'a> {
                 required,
                 available: self.bytes.len(),
             });
+        }
+        if self.clear_reservations {
+            let end = if fully_written { start } else { required };
+            self.zero(previous, end - previous);
         }
         Ok(start)
     }

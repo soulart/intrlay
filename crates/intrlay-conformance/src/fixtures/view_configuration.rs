@@ -4,6 +4,7 @@ mod combinations;
 mod projection_targets;
 mod reachability;
 mod requests;
+mod reuse;
 
 use intrlay::{
     Intrlay,
@@ -150,6 +151,7 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn std::error:
     combinations::collect(fixtures)?;
     projection_targets::collect(fixtures)?;
     reachability::collect(fixtures)?;
+    reuse::collect(fixtures)?;
     requests::collect(fixtures)?;
     let mut ranges = Registry::new();
     ranges.export::<Ranges>("Ranges");

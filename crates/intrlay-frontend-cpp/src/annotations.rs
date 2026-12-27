@@ -60,14 +60,7 @@ impl Annotation {
                     .map_or((option, "true"), |(key, value)| {
                         (key.trim(), value.trim().trim_matches('"'))
                     });
-                let (language, key) = if key.starts_with("view.") {
-                    (None, key)
-                } else if let Some((language, key)) = key.split_once('.') {
-                    (Some(parse_language(language)?), key)
-                } else {
-                    (None, key)
-                };
-                check_scope(scope, key, language)?;
+                let (language, key) = option_key(scope, key)?;
                 if !seen.insert((language, key.to_owned())) {
                     return Err(FrontendError(format!(
                         "duplicate or conflicting {key} annotation"
@@ -113,6 +106,7 @@ impl Annotation {
             if language.supports_accessor_generation() {
                 target.generate_getters = target.generate_getters.or(common.generate_getters);
                 target.generate_setters = target.generate_setters.or(common.generate_setters);
+                target.generate_rebind = target.generate_rebind.or(common.generate_rebind);
                 target.generate_component_accessors = target
                     .generate_component_accessors
                     .or(common.generate_component_accessors);
@@ -176,6 +170,21 @@ impl Annotation {
     }
 }
 
+/// Resolve the target and normalize field shorthand before checking duplicates.
+fn option_key(scope: EntityKind, key: &str) -> Result<(Option<Language>, &str), FrontendError> {
+    let (language, key) = match key.split_once('.') {
+        Some(("view", _)) | None => (None, key),
+        Some((language, key)) => (Some(parse_language(language)?), key),
+    };
+    let key = if scope == EntityKind::FieldDecl && key == "generate_rebind" {
+        "view.generate_rebind"
+    } else {
+        key
+    };
+    check_scope(scope, key, language)?;
+    Ok((language, key))
+}
+
 fn parse_language(value: &str) -> Result<Language, FrontendError> {
     match value {
         "rust" => Ok(Language::Rust),
@@ -196,6 +205,7 @@ fn parse_option(target: &mut TargetOptions, key: &str, value: &str) -> Result<()
         "name" => target.name = Some(value.into()),
         "generate_getters" => target.generate_getters = Some(boolean(value)?),
         "generate_setters" => target.generate_setters = Some(boolean(value)?),
+        "generate_rebind" => target.generate_rebind = Some(boolean(value)?),
         "generate_component_accessors" => {
             target.generate_component_accessors = Some(boolean(value)?);
         }
@@ -217,6 +227,7 @@ fn parse_view(view: &mut ViewOptions, key: &str, value: &str) -> Result<(), Fron
     let destination = match key {
         "generate_getters" => &mut view.generate_getters,
         "generate_setters" => &mut view.generate_setters,
+        "generate_rebind" => &mut view.generate_rebind,
         "generate_component_accessors" => &mut view.generate_component_accessors,
         "generate_byte_range_accessors" => &mut view.generate_byte_range_accessors,
         "generate_value_accessors" => &mut view.generate_value_accessors,
@@ -268,6 +279,7 @@ fn check_scope(
             key,
             "generate_getters"
                 | "generate_setters"
+                | "generate_rebind"
                 | "generate_component_accessors"
                 | "generate_byte_range_accessors"
                 | "generate_value_accessors"
@@ -446,6 +458,33 @@ mod tests {
     }
 
     #[test]
+    fn field_rebind_is_a_child_view_request() -> Result<(), FrontendError> {
+        let annotation = Annotation::parse_text(
+            ["intrlay:generate_rebind=false,dart.view.generate_rebind=true,view.elements.generate_rebind=true"].into_iter(),
+            EntityKind::FieldDecl,
+        )?;
+        for language in LANGUAGES {
+            if !language.supports_accessor_generation() {
+                assert!(!annotation.targets.contains_key(&language));
+                continue;
+            }
+            let Some(view) = &annotation.targets[&language].view else {
+                panic!("view options expected");
+            };
+            assert_eq!(view.generate_rebind, Some(language == Language::Dart));
+            assert_eq!(view.for_elements().generate_rebind, Some(true));
+        }
+        assert!(
+            Annotation::parse_text(
+                ["intrlay:view.generate_rebind=false,generate_rebind=true"].into_iter(),
+                EntityKind::FieldDecl,
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn common_projection_preserves_value_type_targets() -> Result<(), FrontendError> {
         for (value, exposure) in [
             ("fields", Exposure::Fields),
@@ -473,6 +512,7 @@ mod tests {
     fn rejects_ignored_or_conflicting_options() {
         for text in [
             "intrlay:generate_setters=false,generate_setters=true",
+            "intrlay:cpp.generate_rebind=false",
             "intrlay:project=fields,project=indexed",
             "intrlay:project=bool",
             "intrlay:project=quaternion",

@@ -4,7 +4,8 @@ use crate::{EncodeError, EncodeSource, Initialization, Intrlay, SizeCursor, Writ
 ///
 /// `I` must yield the same logical elements each time it is cloned. Its items may
 /// borrow existing storage or be small generated input values. Fixed encodings
-/// are measured from the count alone; dynamic elements are traversed twice.
+/// are measured from the count alone. Owned construction traverses dynamic
+/// elements twice. In-place writing traverses them once.
 /// Cloning the iterator must not consume or mutate the original sequence.
 pub struct SequenceInput<I> {
     iterator: I,
@@ -48,7 +49,7 @@ where
     }
 
     fn write(&self, writer: &mut Writer<'_>, offset: usize) -> Result<(), EncodeError> {
-        let target = writer.reserve(C::LAYOUT, self.count)?;
+        let target = writer.reserve_region(C::LAYOUT, self.count, I::Item::WRITES_FIXED_LAYOUT)?;
         writer.reference(offset, target)?;
         writer.count(offset + 4, self.count)?;
         let mut actual = 0;

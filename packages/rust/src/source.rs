@@ -117,7 +117,7 @@ unsafe impl<C: Intrlay, S: EncodeSource<C>> EncodeSource<Box<C>> for BoxInput<S>
         self.0.measure(cursor)
     }
     fn write(&self, writer: &mut Writer<'_>, offset: usize) -> Result<(), EncodeError> {
-        let target = writer.reserve(C::LAYOUT, 1)?;
+        let target = writer.reserve_region(C::LAYOUT, 1, S::WRITES_FIXED_LAYOUT)?;
         writer.reference(offset, target)?;
         self.0.write(writer, target)
     }

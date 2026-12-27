@@ -37,11 +37,6 @@ fn resolve(plan: &TypeGraph, key: &str) -> Result<String, GenerateError> {
     {
         return Ok(plan.names.property(scalar, true));
     }
-    if let Some(scalar) = key.strip_prefix("cached_") {
-        return Ok(plan
-            .names
-            .symbol(scalar, SymbolKind::Field, Some(Visibility::Private), &[]));
-    }
     if let Some((operation @ ("measure" | "write"), index)) = key.split_once(':') {
         return codec_function(
             plan,
@@ -77,6 +72,7 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
         "byte_size" | "alignment" => names.constant(key),
         "create"
         | "create_in_place"
+        | "write_into"
         | "compute_byte_length"
         | "from_sources"
         | "from_bytes"
@@ -84,6 +80,8 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
         | "from_bytes_unchecked"
         | "from_parts_unchecked" => names.method(key, true),
         "get"
+        | "get_into"
+        | "rebind"
         | "copy_to"
         | "set"
         | "replace"
@@ -95,11 +93,7 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
         | "get_value_or_default" => names.method(key, false),
         "bytes" | "tag" | "count" | "length" | "value" => names.property(key, true),
         "storage_bytes" | "storage_data" => names.symbol(
-            if key == "storage_bytes" {
-                "bytes"
-            } else {
-                "data"
-            },
+            key.trim_start_matches("storage_"),
             SymbolKind::Field,
             Some(Visibility::Public),
             &[Modifier::Readonly],
@@ -126,6 +120,11 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
             Some(Visibility::Public),
             &[Modifier::Readonly],
         ),
+        "bound_storage" | "offset" | "element_offset" | "element_count"
+            if !plan.backend.language.has_value_types() =>
+        {
+            names.symbol(key, SymbolKind::Field, Some(Visibility::Private), &[])
+        }
         "buffer" | "offset" | "storage" | "element_offset" | "element_count" | "first_element"
         | "optional_storage" => names.symbol(
             key,

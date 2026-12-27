@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:intrlay/intrlay.dart';
 
 void main() {
+  checkHeaderInitialization();
+  checkInPlaceReservations();
   checkBulkClearing();
   checkNumericWrites();
   checkFullWidthIntegers();
@@ -20,32 +22,6 @@ void main() {
       final text = String.fromCharCodes(codes);
       if (utf8ByteLength(text) != utf8.encode(text).length) {
         throw StateError('UTF-8 byte count mismatch: $codes');
-      }
-    }
-  }
-  final owner = Uint8List(32)..fillRange(0, 32, 0xcc);
-  final storage = Storage.forWrite(Uint8List.sublistView(owner, 8), 12, 4);
-  if (storage.bytes.length != 12 || owner[7] != 0xcc || owner[20] != 0xcc ||
-      storage.bytes.any((value) => value != 0)) {
-    throw StateError('external storage initialization');
-  }
-  for (var offset = 0; offset < 16; ++offset) {
-    for (var size = 0; size <= 41; ++size) {
-      for (final alignment in [1, 2, 4, 8]) {
-        final bytes = Uint8List(offset + size + 8)..fillRange(0, offset + size + 8, 0xcc);
-        if (offset % alignment != 0) {
-          try {
-            Storage.forWrite(Uint8List.sublistView(bytes, offset), size, alignment);
-            throw StateError('accepted unaligned storage');
-          } on ArgumentError { /* Expected capacity/alignment rejection. */ }
-          continue;
-        }
-        Storage.forWrite(Uint8List.sublistView(bytes, offset), size, alignment);
-        for (var i = 0; i < bytes.length; ++i) {
-          if (bytes[i] != (i >= offset && i < offset + size ? 0 : 0xcc)) {
-            throw StateError('clear escaped the borrowed region');
-          }
-        }
       }
     }
   }
@@ -163,30 +139,81 @@ void checkFullWidthIntegers() {
   }
 }
 
-void checkBulkClearing() {
-  for (final prepare in [Storage.forWrite, WriteStorage.forWrite]) {
-    for (final size in [0, 1, 7, 16383, 16384, 16385, 32768, 32769, 65539]) {
-      for (final offset in [0, 1, 8, 15]) {
-        final owner = Uint8List(offset + size + 17)
-          ..fillRange(0, offset + size + 17, 0xa5);
-        final result = prepare(Uint8List.sublistView(owner, offset), size, 1);
-        if (result.bytes.length != size) throw StateError('borrowed size');
-        for (var i = 0; i < owner.length; ++i) {
-          final expected = i >= offset && i < offset + size ? 0 : 0xa5;
-          if (owner[i] != expected) throw StateError('bulk clear boundaries');
+void checkHeaderInitialization() {
+  for (final prepare in [WriteStorage.inPlace, WriteStorage.fixed]) {
+    checkHeaderRange(prepare);
+  }
+  if (WriteStorage.allocate(0).bytes.isNotEmpty) throw StateError('empty allocation');
+}
+
+void checkHeaderRange(WriteStorage Function(Uint8List, int, int) prepare) {
+  for (var offset = 0; offset < 16; ++offset) {
+    for (var size = 0; size <= 41; ++size) {
+      for (final alignment in [1, 2, 4, 8]) {
+        final bytes = Uint8List(offset + size + 8)..fillRange(0, offset + size + 8, 0xcc);
+        if (offset % alignment != 0) {
+          try {
+            prepare(Uint8List.sublistView(bytes, offset), size, alignment);
+            throw StateError('accepted unaligned storage');
+          } on ArgumentError { /* Expected capacity/alignment rejection. */ }
+          continue;
+        }
+        prepare(Uint8List.sublistView(bytes, offset), size, alignment);
+        for (var i = 0; i < bytes.length; ++i) {
+          if (bytes[i] != (i >= offset && i < offset + size ? 0 : 0xcc)) {
+            throw StateError('clear escaped the borrowed region');
+          }
         }
       }
     }
-    try {
-      prepare(Uint8List(8), 9, 1);
-      throw StateError('accepted insufficient capacity');
-    } on ArgumentError { /* Expected capacity rejection. */ }
-    try {
-      prepare(Uint8List.sublistView(Uint8List(16), 1), 8, 8);
-      throw StateError('accepted unaligned storage');
-    } on ArgumentError { /* Expected alignment rejection. */ }
   }
-  if (WriteStorage.allocate(0).bytes.isNotEmpty) throw StateError('empty allocation');
+  try {
+    prepare(Uint8List(8), 9, 1);
+    throw StateError('accepted insufficient capacity');
+  } on ArgumentError { /* Expected capacity rejection. */ }
+}
+
+void checkInPlaceReservations() {
+  final owner = Uint8List(32)..fillRange(0, 32, 0xcc);
+  final bytes = Uint8List.sublistView(owner, 8);
+  const headerSize = 5;
+  final storage = WriteStorage.inPlace(bytes, headerSize, 8, clearHeader: false);
+  final cursor = Cursor.inPlace(bytes, headerSize);
+
+  // The writer supplies every byte of the header and the first payload.
+  // Only the gap before the aligned payload needs clearing.
+  final first = cursor.reserve(3, 8, clearPayload: false);
+  if (first != 8 || cursor.end != 11) throw StateError('first reservation');
+  for (var i = 0; i < bytes.length; ++i) {
+    final expected = i >= headerSize && i < first ? 0 : 0xcc;
+    if (bytes[i] != expected) throw StateError('padding-only initialization');
+  }
+
+  // The second reservation also clears its payload.
+  final second = cursor.reserve(2, 4);
+  final result = storage.prefix(cursor.end);
+  if (second != 12 || result.bytes.length != 14 || bytes[10] != 0xcc ||
+      bytes.getRange(11, 14).any((value) => value != 0) ||
+      bytes.skip(14).any((value) => value != 0xcc)) {
+    throw StateError('payload initialization or prefix length');
+  }
+  result.bytes[first] = 42;
+  if (bytes[first] != 42) throw StateError('prefix must share the destination');
+}
+
+void checkBulkClearing() {
+  for (final size in [0, 1, 7, 16383, 16384, 16385, 32768, 32769, 65539]) {
+    for (final offset in [0, 1, 8, 15]) {
+      final owner = Uint8List(offset + size + 17)
+        ..fillRange(0, offset + size + 17, 0xa5);
+      final bytes = Uint8List.sublistView(owner, offset);
+      WriteStorage.inPlace(bytes, size, 1);
+      for (var i = 0; i < owner.length; ++i) {
+        final expected = i >= offset && i < offset + size ? 0 : 0xa5;
+        if (owner[i] != expected) throw StateError('bulk clear boundaries');
+      }
+    }
+  }
 }
 
 void checkNumericWrites() {
@@ -208,7 +235,7 @@ void checkNumericWrites() {
       final owner = Uint8List(offset + 67 + 11)..fillRange(0, offset + 67 + 11, 0xcc);
       final writers = [
         WriteStorage.allocate(67),
-        WriteStorage.forWrite(Uint8List.sublistView(owner, offset), 67, 8),
+        WriteStorage.inPlace(Uint8List.sublistView(owner, offset), 67, 8),
       ];
       for (final writer in writers) {
         // Repeated writes exercise cached lanes without allocating per scalar.

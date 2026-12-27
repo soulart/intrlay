@@ -60,6 +60,7 @@ struct RequestScope {
 pub struct AccessorRequest {
     pub getters: bool,
     pub setters: bool,
+    pub rebind: bool,
     pub components: Option<bool>,
     pub byte_ranges: Option<bool>,
     pub values: Option<bool>,
@@ -71,6 +72,7 @@ impl AccessorRequest {
         Self {
             getters: options.generation.getters,
             setters: options.generation.setters,
+            rebind: options.rebind.unwrap_or(true),
             components: options.component_accessors,
             byte_ranges: options.byte_range_accessors,
             values: options.value_accessors,
@@ -170,6 +172,11 @@ impl Options {
     /// Operations emitted on this view, excluding fields borrowed by a projection.
     pub fn view_requests(&self) -> impl Iterator<Item = AccessorRequest> + '_ {
         self.accessor_requests().filter(|request| request.on_view())
+    }
+
+    /// Only actual views participate. Inline projections do not use a wrapper.
+    pub fn emits_rebind(&self) -> bool {
+        self.view_requests().any(|request| request.rebind)
     }
 
     pub(super) fn capture_requests(

@@ -45,10 +45,10 @@ pub(super) fn fields(
             super::field_helpers::emit(output, plan, &api.helpers, field, &offset, tag, true)?;
             if let Some(getter) = &api.getter {
                 let unused_index =
-                    if tag.is_some() || load::uses_index(plan, field.ty, field.options.exposure) {
+                    if tag.is_some() || plan.read_uses_offset(field.ty, field.options.exposure) {
                         ""
                     } else {
-                        "  # noqa: ARG002 - Keep the public index keyword for unit values."
+                        "  # noqa: ARG002 - Keep the public index keyword for empty values."
                     };
                 let ty = if tag.is_some() {
                     optional_type(plan, field.ty, false)
@@ -75,7 +75,6 @@ pub(super) fn fields(
                             exposure: field.options.exposure,
                             tag
                         },
-                        None
                     )
                     .replace('\n', "\n        ")
                 )?;

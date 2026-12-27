@@ -2,7 +2,7 @@
 
 use intrlay_schema::Exposure;
 
-use crate::plan::{Id, Kind, TypeGraph, ViewCache};
+use crate::plan::{Id, Kind, TypeGraph};
 
 pub(super) struct Read<'a> {
     pub id: Id,
@@ -13,65 +13,38 @@ pub(super) struct Read<'a> {
 
 /// Unit values and empty numeric regions do not consult the collection index.
 pub(super) fn index_parameter(plan: &TypeGraph, id: Id, exposure: Exposure) -> &'static str {
-    let read = Read {
-        id,
-        exposure,
-        offset: "$[argument:index]",
-        tag: None,
-    };
-    if body(plan, &read, None).contains("$[argument:index]") {
+    if plan.read_uses_offset(id, exposure) {
         "index"
     } else {
         "_index"
     }
 }
 
-pub(super) fn body(plan: &TypeGraph, read: &Read<'_>, cache: Option<&ViewCache>) -> String {
+pub(super) fn body(plan: &TypeGraph, read: &Read<'_>) -> String {
     let mut lines = Vec::new();
-    if let Some(cache) = cache.filter(|cache| cache.state.is_none()) {
-        let cache = &cache.value;
-        lines.push(format!(
-            "if (this.{cache} !== intrlay.uninitialized) {{\n    return this.{cache};\n}}"
-        ));
-    }
     if let Some((tag, offset)) = read.tag {
-        let absent = finish("undefined", 0, cache, usize::MAX).replace('\n', "\n    ");
         lines.push(format!(
-            "if (this.$[storage].u32[({offset}) >>> 2] !== {tag}) {{\n    {absent}\n}}"
+            "if (this.$[storage].u32[({offset}) >>> 2] !== {tag}) {{\n    return undefined;\n}}"
         ));
     }
     if let Some(value) = expression(plan, read.id, read.offset, read.exposure) {
-        lines.push(finish(&value, 0, cache, read.id));
+        lines.push(finish(&value, 0));
     } else {
         lines.push(format!("let position = {};", read.offset));
-        follow(plan, read.id, read.exposure, 0, cache, &mut lines);
+        follow(plan, read.id, read.exposure, 0, &mut lines);
     }
     lines.join("\n")
 }
 
-fn follow(
-    plan: &TypeGraph,
-    id: Id,
-    exposure: Exposure,
-    wrappers: usize,
-    cache: Option<&ViewCache>,
-    lines: &mut Vec<String>,
-) {
+fn follow(plan: &TypeGraph, id: Id, exposure: Exposure, wrappers: usize, lines: &mut Vec<String>) {
     if let Some(value) = expression(plan, id, "position", exposure) {
-        lines.push(finish(&value, wrappers, cache, id));
+        lines.push(finish(&value, wrappers));
         return;
     }
     if !matches!(exposure, Exposure::TypedArray(_))
         && let Some(field) = plan.folded_field(id)
     {
-        follow(
-            plan,
-            field.ty,
-            field.options.exposure,
-            wrappers,
-            cache,
-            lines,
-        );
+        follow(plan, field.ty, field.options.exposure, wrappers, lines);
         return;
     }
     if let Exposure::TypedArray(scalar) = exposure {
@@ -86,8 +59,6 @@ fn follow(
         lines.push(finish(
             &numeric(scalar, "payloadOffset", "length"),
             wrappers,
-            cache,
-            id,
         ));
         return;
     }
@@ -99,12 +70,11 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers,
-                cache,
                 lines,
             );
         }
         Kind::Optional { value, offset } => {
-            let absent = finish("null", wrappers, cache, id).replace('\n', "\n    ");
+            let absent = finish("null", wrappers);
             lines.push(format!(
                 "if (this.$[storage].u8[position] === 0) {{\n    {absent}\n}}"
             ));
@@ -114,7 +84,6 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers + usize::from(plan.nullable_value(value)),
-                cache,
                 lines,
             );
         }
@@ -180,27 +149,10 @@ fn numeric(scalar: intrlay_schema::Scalar, offset: &str, length: &str) -> String
     )
 }
 
-fn finish(value: &str, wrappers: usize, cache: Option<&ViewCache>, key: usize) -> String {
+fn finish(value: &str, wrappers: usize) -> String {
     let mut value = value.to_owned();
     for _ in 0..wrappers {
         value = format!("{{ value: {value} }}");
     }
-    if let Some(cache) = cache {
-        let field = &cache.value;
-        if let Some(state) = &cache.state {
-            // Keys identify branches in this getter, not runtime object identities.
-            let key = if key == usize::MAX {
-                "-1".into()
-            } else {
-                key.to_string()
-            };
-            format!(
-                "if (this.{state} === {key} && this.{field} !== intrlay.uninitialized) {{\n    return this.{field};\n}}\nthis.{field} = {value};\nthis.{state} = {key};\nreturn this.{field};"
-            )
-        } else {
-            format!("this.{field} = {value};\nreturn this.{field};")
-        }
-    } else {
-        format!("return {value};")
-    }
+    format!("return {value};")
 }

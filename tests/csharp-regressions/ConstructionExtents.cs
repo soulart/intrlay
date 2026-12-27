@@ -9,30 +9,44 @@ internal static class ConstructionExtents
 {
     public static void Run()
     {
-        Action<ReadOnlyMemory<string>, byte[]>[] constructors =
+        Action<ReadOnlyMemory<string>>[] allocating =
         {
-            (input, _) => { ExtentStringsView.Create(input); },
-            (input, bytes) => { ExtentStringsView.CreateInPlace(bytes.AsMemory(3, 24), input); },
-            (input, _) => { ExtentStringsSpanView.Create(input); },
-            (input, bytes) => { ExtentStringsSpanView.CreateInPlace(bytes.AsSpan(3, 24), input); },
-            (input, _) => { ExtentStringsViewReadOnly.Create(input); },
-            (input, bytes) => { ExtentStringsViewReadOnly.CreateInPlace(bytes.AsMemory(3, 24), input); },
-            (input, _) => { ExtentStringsSpanViewReadOnly.Create(input); },
-            (input, bytes) => { ExtentStringsSpanViewReadOnly.CreateInPlace(bytes.AsSpan(3, 24), input); },
+            input => ExtentStringsView.Create(input),
+            input => ExtentStringsSpanView.Create(input),
+            input => ExtentStringsViewReadOnly.Create(input),
+            input => ExtentStringsSpanViewReadOnly.Create(input),
         };
-        foreach (var construct in constructors)
+        Func<ReadOnlyMemory<string>, byte[], int>[] inPlace =
         {
-            foreach (bool grow in new[] { false, true })
+            (input, bytes) => ExtentStringsView.CreateInPlace(bytes.AsMemory(3, 24), input).Bytes.Length,
+            (input, bytes) => ExtentStringsSpanView.CreateInPlace(bytes.AsSpan(3, 24), input).Bytes.Length,
+            (input, bytes) => ExtentStringsViewReadOnly.CreateInPlace(bytes.AsMemory(3, 24), input).Bytes.Length,
+            (input, bytes) => ExtentStringsSpanViewReadOnly.CreateInPlace(bytes.AsSpan(3, 24), input).Bytes.Length,
+        };
+        foreach (bool grow in new[] { false, true })
+        {
+            foreach (var construct in allocating)
+            {
+                using var source = new ChangingStrings(grow);
+                bool rejected = false;
+                try { construct(source.Source); }
+                catch (InvalidOperationException) when (!grow) { rejected = true; }
+                catch (ArgumentException) when (grow) { rejected = true; }
+                if (!rejected) throw new Exception("construction published a different write extent");
+            }
+
+            string first = grow ? "Z" : "ABCD";
+            foreach (var construct in inPlace)
             {
                 using var source = new ChangingStrings(grow);
                 var bytes = new byte[30];
                 bytes.AsSpan().Fill(0xA5);
-                bool rejected = false;
-                try { construct(source.Source, bytes); }
-                catch (InvalidOperationException) when (!grow) { rejected = true; }
-                catch (ArgumentException) when (grow) { rejected = true; }
-                if (!rejected) throw new Exception("construction published a different write extent");
-                if (bytes[2] != 0xA5 || bytes[27] != 0xA5) throw new Exception("construction escaped destination slice");
+                int length = construct(source.Source, bytes);
+                if (source.Reads != 1 || length != 16 + first.Length
+                    || new ExtentStringsView(bytes.AsMemory(3, length))[0] != first)
+                    throw new Exception("in-place construction must consume the first span exactly once");
+                if (bytes[2] != 0xA5 || bytes[3 + length] != 0xA5 || bytes[27] != 0xA5)
+                    throw new Exception("construction escaped the encoded prefix");
             }
         }
 
@@ -55,10 +69,10 @@ internal static class ConstructionExtents
     {
         private readonly string[] shortItems = { "Z" };
         private readonly string[] longItems = { "ABCD" };
-        private int calls;
+        public int Reads { get; private set; }
 
         public ReadOnlyMemory<string> Source => CreateMemory(1);
-        public override Span<string> GetSpan() => (++calls == 1) == grow ? shortItems : longItems;
+        public override Span<string> GetSpan() => (++Reads == 1) == grow ? shortItems : longItems;
         public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
         public override void Unpin() { }
         protected override void Dispose(bool disposing) { }

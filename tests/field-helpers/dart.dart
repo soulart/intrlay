@@ -127,7 +127,7 @@ void main() {
   rows.rows.setBoxedComponent(1, 0, 71);
   check(rows.rows.getMatrixComponent(0, 15) == 16 && rows.rows.getMatrixComponent(1, 15) == 99);
   final visible = rows.visible[0];
-  check(identical(visible.lanes, visible.lanes));
+  check(!identical(visible.lanes, visible.lanes));
   absentMember(() => (visible as dynamic).getLanesComponent);
   absentMember(() => (rows.visible as dynamic).getLanesComponent);
   check(!identical(rows.visible.getLanes(0), rows.visible.getLanes(0)));
@@ -204,7 +204,7 @@ void main() {
   ));
   equalBytes(foldedHelpers.storage.bytes, foldedHelpersBytes);
   check(foldedHelpers.samples.getLanesComponent(0, 1) == 7);
-  check(identical(foldedHelpers.samples, foldedHelpers.samples));
+  check(!identical(foldedHelpers.samples, foldedHelpers.samples));
   absentMember(() => (foldedHelpers.samples as dynamic).get);
   absentMember(() => (foldedHelpers.samples as dynamic).getLanes);
   foldedHelpers.samples.setLanesComponent(0, 1, 11);

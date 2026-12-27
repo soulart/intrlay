@@ -4,9 +4,8 @@ from __future__ import annotations
 import ctypes
 import sys
 from array import array
-from collections.abc import Buffer, Callable, Iterator, Sequence, Sized
+from collections.abc import Buffer, Iterator, Sequence, Sized
 from typing import TYPE_CHECKING, NewType, overload
-from enum import Enum
 
 
 ZeroedSequence = NewType("ZeroedSequence", int)
@@ -35,11 +34,6 @@ def zeroed(length: int | None = None) -> Zeroed | ZeroedSequence:
     return _zeroed_array if length is None else ZeroedSequence(length)
 
 
-class CacheState(Enum):
-    """An unevaluated child view, distinct from a cached absent value."""
-
-    UNINITIALIZED = 0
-
 if TYPE_CHECKING:
     type IntView = memoryview[int]
     type FloatView = memoryview[float]
@@ -61,18 +55,36 @@ if (
 
 
 class Cursor:
-    __slots__ = ("end",)
+    __slots__ = ("end", "_destination")
     end: int
 
-    def __init__(self, end: int) -> None:
+    def __init__(self, end: int, destination: IntView | None = None) -> None:
         self.end = end
+        self._destination = destination
 
-    def reserve(self, size: int, alignment: int) -> int:
+    def finish(self, size: int) -> None:
+        if self.end != size:
+            raise ValueError("Intrlay layout changed during construction")
+
+    def reserve(self, size: int, alignment: int, *, clear_payload: bool = True) -> int:
+        previous = self.end
         start = (self.end + alignment - 1) & -alignment
         self.end = start + size
         if size < 0 or self.end > 0xffffffff:
             raise OverflowError("Intrlay buffer exceeds u32 capacity")
+        if (destination := self._destination) is not None:
+            if self.end > len(destination):
+                raise ValueError("insufficient buffer capacity")
+            limit = self.end if clear_payload else start
+            if limit != previous:
+                _clear(destination[previous:limit])
         return start
+
+
+def _clear(view: IntView) -> None:
+    if view:
+        ctypes.memset(ctypes.addressof(ctypes.c_char.from_buffer(view)), 0, len(view))
+
 
 def count(value: int | Sized) -> int:
     return value if isinstance(value, int) else len(value)
@@ -134,6 +146,26 @@ class Storage:
         self._u64 = None
         self._f32 = None
         self._f64 = None
+
+    @classmethod
+    def in_place(
+        cls, buffer: Buffer, header_size: int, alignment: int, *, clear_header: bool = True,
+    ) -> Storage:
+        """Check and initialize the header, leaving later reservations to the cursor."""
+        view = memoryview(buffer).cast("B")
+        if len(view) < header_size:
+            raise ValueError("insufficient buffer capacity")
+        if view.readonly:
+            raise TypeError("construction requires writable storage")
+        if view and ctypes.addressof(ctypes.c_char.from_buffer(view)) % alignment:
+            raise ValueError("misaligned buffer")
+        if clear_header:
+            _clear(view[:header_size])
+        return cls(view)
+
+    def prefix(self, length: int) -> Storage:
+        """Expose only the occupied portion of the destination."""
+        return self if length == len(self.bytes) else Storage(self.bytes[:length])
 
     @property
     def u8(self) -> IntView:
@@ -236,35 +268,6 @@ def allocate(size: int, alignment: int) -> IntView:
     address = ctypes.addressof(ctypes.c_char.from_buffer(owner))
     start = -address % alignment
     return memoryview(owner)[start:start + size]
-
-def initialize[View: BufferView, Value](
-    cls: type[View],
-    buffer: Buffer,
-    value: Value,
-    size: int,
-    header_size: int,
-    alignment: int,
-    writer: Callable[[Storage, int, Value, Cursor], None],
-    *,
-    check_extent: bool = False,
-) -> View:
-    view = memoryview(buffer).cast("B")
-    if len(view) < size:
-        raise ValueError("insufficient buffer capacity")
-    if view.readonly:
-        raise TypeError("construction requires writable storage")
-    if size and ctypes.addressof(ctypes.c_char.from_buffer(view)) % alignment:
-        raise ValueError("misaligned buffer")
-    view = view[:size]
-    # Clear padding in native code without a second payload-sized allocation.
-    if size:
-        ctypes.memset(ctypes.addressof(ctypes.c_char.from_buffer(view)), 0, size)
-    storage = Storage(view)
-    cursor = Cursor(header_size)
-    writer(storage, 0, value, cursor)
-    if check_extent and cursor.end != size:
-        raise ValueError("Intrlay layout changed during construction")
-    return cls(storage)
 
 
 class Some[T]:

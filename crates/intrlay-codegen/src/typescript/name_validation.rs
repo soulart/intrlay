@@ -59,7 +59,7 @@ pub fn validate(generation: &GenerationPlan) -> Result<(), GenerateError> {
     let views = &generation.views.types;
     for &id in &generation.views.emitted {
         declarations.declaration(&views.nodes[id].view_name, "view")?;
-        view_members(views, id)?;
+        view_members(views, id, generation.views.storage[&id])?;
     }
     shared::input_view_aliases(generation, &mut declarations)?;
     for (alias, id) in &views.exports {
@@ -71,25 +71,33 @@ pub fn validate(generation: &GenerationPlan) -> Result<(), GenerateError> {
     shared::codec_helpers(generation, &mut declarations)
 }
 
-fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
-    let mut members = infrastructure(plan, id)?;
+fn view_members(
+    plan: &TypeGraph,
+    id: Id,
+    storage: crate::api::ViewStorage,
+) -> Result<(), GenerateError> {
+    let mut members = infrastructure(plan, id, storage)?;
     shared::field_accessors(plan, id, &mut members, false)?;
     shared::indexed_accessors(plan, id, &mut members)
 }
 
-fn infrastructure(plan: &TypeGraph, id: Id) -> Result<Scope<'_>, GenerateError> {
+fn infrastructure(
+    plan: &TypeGraph,
+    id: Id,
+    storage: crate::api::ViewStorage,
+) -> Result<Scope<'_>, GenerateError> {
     let node = &plan.nodes[id];
     // JavaScript classes have distinct static and instance scopes. Validate
     // each before combining reservations against schema-defined members.
     let mut instances = Scope::new(plan);
     instances.reserve("constructor", "view constructor");
     instances.runtime_member("storage", "view instance infrastructure")?;
-    let mut body = String::new();
-    super::view_members(&mut body, plan, id, node)?;
-    for key in ["offset", "element_offset", "element_count"] {
-        if body.contains(&format!("$[{key}]")) {
-            instances.runtime_member(key, "view storage")?;
-        }
+    if node.options.emits_rebind() {
+        instances.runtime_member("rebind", "reusable view")?;
+        instances.runtime_member("bound_storage", "reusable view storage")?;
+    }
+    for key in storage.fields() {
+        instances.runtime_member(key, "view storage")?;
     }
     if node.options.value_generation().setters && !plan.has_payload(id) {
         instances.runtime_member("replace", "in-place value replacement")?;
@@ -98,6 +106,9 @@ fn infrastructure(plan: &TypeGraph, id: Id) -> Result<Scope<'_>, GenerateError> 
         Kind::Sequence(element) | Kind::Array { element, .. } => {
             instances.runtime_member("length", "collection length")?;
             let api = CollectionAccessors::new(plan, node, element);
+            if api.get_into.is_some() {
+                instances.runtime_member("get_into", "reusable element getter")?;
+            }
             if api.getter {
                 instances.runtime_member("get", "collection element getter")?;
             }
@@ -118,7 +129,12 @@ fn infrastructure(plan: &TypeGraph, id: Id) -> Result<Scope<'_>, GenerateError> 
         statics.runtime_member(key, "view static infrastructure")?;
     }
     if node.options.generation.create {
-        for key in ["create", "create_in_place", "compute_byte_length"] {
+        for key in [
+            "create",
+            "create_in_place",
+            "write_into",
+            "compute_byte_length",
+        ] {
             statics.runtime_member(key, "view static infrastructure")?;
         }
     }

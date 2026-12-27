@@ -593,7 +593,7 @@ fn typescript_infrastructure_checks_each_class_scope() -> Result<(), Box<dyn Err
         },
     )?;
     assert!(output.contains("static readonly offset_byte_size"));
-    assert!(output.contains("private readonly offset_byte_size"));
+    assert!(output.contains("private offset_byte_size"));
     Ok(())
 }
 
@@ -2994,94 +2994,26 @@ fn cpp_view_scopes_reserve_actual_template_alias_and_macro_names() -> Result<(),
 }
 
 #[test]
-fn dart_loader_names_follow_the_emitted_cache_and_getter() -> Result<(), Box<dyn Error>> {
-    let mut duplicate = scalar("other");
-    duplicate
-        .targets
-        .insert(Language::Dart, named("_loadChild"));
-    let mut child = Field::new(
-        "child",
-        Type::Optional(Box::new(Type::Boxed(Box::new(Type::Named("Child".into()))))),
-    );
-    let mut source = schema(record("Root", vec![child.clone(), duplicate.clone()]));
-    source
-        .definitions
-        .insert("Child".into(), record("Child", vec![scalar("number")]));
-    rejects(
-        &source,
-        Language::Dart,
-        GenerateOptions::default(),
-        "cached child loader",
-    )?;
+fn reusable_views_reserve_rebind_in_reference_languages() -> Result<(), Box<dyn Error>> {
+    let source = schema(record("Root", vec![scalar("rebind")]));
+    for language in [Language::TypeScript, Language::Dart, Language::Python] {
+        rejects(&source, language, GenerateOptions::default(), "rebind")?;
+    }
+    Ok(())
+}
 
-    child.targets.insert(
-        Language::Dart,
-        TargetOptions {
-            generate_getters: Some(false),
-            generate_setters: Some(false),
-            ..Default::default()
-        },
-    );
-    source.definitions.insert(
-        "Root".into(),
-        record("Root", vec![child, duplicate.clone()]),
-    );
-    generate(&source, Language::Dart)?;
-
-    source.definitions.insert(
-        "Root".into(),
-        record(
-            "Root",
-            vec![Field::new("child", Type::Named("Child".into())), duplicate],
-        ),
-    );
-    generate(&source, Language::Dart)?;
-
-    // Tagged accessors update their cache inline, so no loader reserves a name.
-    let mut tagged = enum_schema(
-        Language::Dart,
-        "Data",
-        Field::new(
-            "child",
-            Type::Optional(Box::new(Type::Boxed(Box::new(Type::Named("Child".into()))))),
-        ),
-    );
-    tagged
-        .definitions
-        .insert("Child".into(), record("Child", vec![scalar("number")]));
-    let DefinitionKind::Enum(variants) = &mut tagged
-        .definitions
-        .get_mut("Choice")
-        .ok_or("missing Choice")?
-        .kind
-    else {
-        unreachable!()
-    };
-    variants.push(Variant {
-        name: "Load".into(),
-        tag: 1,
-        fields: vec![scalar("data_child")],
-        synthetic_payload: false,
-        docs: String::new(),
-        targets: BTreeMap::new(),
-    });
-    let mut naming = NamingPolicy::for_language(Language::Dart);
-    naming.rules.push(NamingRule {
-        selector: SymbolSelector {
-            kind: Some(SymbolKind::Method),
-            visibility: Some(Visibility::Private),
-            ..Default::default()
-        },
-        style: NameStyle::new(NameCase::CamelCase),
-    });
-    generate_with_options(
-        &tagged,
-        Language::Dart,
-        GenerateOptions {
-            naming: Some(naming),
-            ..Default::default()
-        },
-    )?;
+#[test]
+fn write_into_reserves_a_name_only_with_construction() -> Result<(), Box<dyn Error>> {
+    for (language, name) in [
+        (Language::TypeScript, "writeInto"),
+        (Language::Dart, "writeInto"),
+        (Language::Python, "write_into"),
+    ] {
+        let mut source = reference_schema(language, name);
+        rejects(&source, language, GenerateOptions::default(), name)?;
+        root_options(&mut source, language)?.create = Some(false);
+        generate(&source, language)?;
+    }
     Ok(())
 }
 

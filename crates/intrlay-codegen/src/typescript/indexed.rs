@@ -60,7 +60,6 @@ pub(super) fn fields(
                             exposure: field.options.exposure,
                             tag,
                         },
-                        None,
                     ),
                     &TypeGraph::indexed_field_docs(field, false),
                 )?;

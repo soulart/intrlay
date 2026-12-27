@@ -135,15 +135,21 @@ internal sealed partial class Emitter
         Close();
         Line();
         Open($"public static {view} {Name("create_in_place")}(global::System.{(scopedView ? "Span" : "Memory")}<byte> buffer, scoped {(borrowed ? "" : "in ")}{input} value)");
-        Line($"var storage = buffer.Slice(0, {measure}({(borrowed ? "" : "in ")}value));");
-        if (!node.FullyWritten) Line($"{Bytes("storage")}.Clear();");
-        Line($"var cursor = new global::Intrlay.Cursor({size});");
-        Line($"global::{schema.Namespace}.{schema.Name}.@{node.WriteName}({Bytes("storage")}, 0, in value, ref cursor);");
-        if (node.HasPayload) Line("cursor.Finish(storage.Length);");
-        Line($"return new {view}(storage);");
+        InPlaceBody(node, view);
         Close();
         Line();
         if (!spanInput && node.SpanInputName.Length != 0) Construction(node, view, spanInput: true);
+    }
+
+    private void InPlaceBody(Node node, string view, bool customSource = false)
+    {
+        string initialize = node.FullyWritten ? "false" : "true";
+        string span = scopedView ? "buffer" : "span";
+        if (!scopedView) Line("var span = buffer.Span;");
+        Line($"var cursor = new global::Intrlay.Cursor({span}, {Name("byte_size")}, initialize: {initialize});");
+        if (customSource) Line($"value.Write({span}, 0, ref cursor);");
+        else Line($"global::{schema.Namespace}.{schema.Name}.@{node.WriteName}({span}, 0, in value, ref cursor);");
+        Line($"return new {view}(buffer.Slice(0, cursor.End));");
     }
 
     private void Property(Node owner, Field field, bool readOnly)

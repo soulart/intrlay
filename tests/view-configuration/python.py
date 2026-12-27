@@ -12,6 +12,7 @@ import elements
 import enabled
 import filtered
 import projections
+import reuse
 import defaults
 import flattened
 import transparent
@@ -36,6 +37,21 @@ import projection_exports
 def encoded():
     return bytearray((ROOT / "target/view-configuration/read.bin").read_bytes())
 
+
+policy = reuse.ReusePolicyView.create({
+    "points": [{"x": 1, "y": 2}],
+    "fixed": [{"x": 3, "y": 4}, {"x": 5, "y": 6}],
+    "pinned": [{"rebind": 7}],
+})
+assert not hasattr(policy, "rebind")
+assert not hasattr(policy.points, "rebind")
+assert not hasattr(policy.points, "get_into")
+assert not hasattr(policy.pinned, "get_into")
+assert policy.pinned[0].rebind == 7
+reused = policy.points[0]
+assert reused.x == 1
+policy.fixed.get_into(1, reused)
+assert reused.x == 5
 
 sample = read.ReadFrameView(encoded())
 for point, expected in [

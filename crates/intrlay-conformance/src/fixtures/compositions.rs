@@ -147,6 +147,18 @@ struct CachedChildren {
 }
 
 #[derive(Intrlay)]
+struct ReusableRow {
+    values: Vec<u32>,
+    child: Option<Shared>,
+}
+
+#[derive(Intrlay)]
+struct ReusableBatch {
+    rows: Vec<ReusableRow>,
+    row: ReusableRow,
+}
+
+#[derive(Intrlay)]
 struct Shared {
     value: u32,
 }
@@ -632,6 +644,7 @@ fn generate_composition_fixtures(fixtures: &mut Fixtures) -> Result<(), Box<dyn 
     registry.export::<ProjectionSet>("ProjectionSet");
     registry.export::<WrappedScalars>("WrappedScalars");
     registry.export::<CachedChildren>("CachedChildren");
+    registry.export::<ReusableBatch>("ReusableBatch");
     registry.export::<Option<Box<Option<u32>>>>("OptionalRoot");
     registry.export::<Option<Shared>>("CachedRoot");
     registry.export::<CompactUnion>("CompactUnion");

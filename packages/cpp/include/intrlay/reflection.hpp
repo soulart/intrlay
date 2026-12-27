@@ -300,7 +300,7 @@ struct FieldList : RecordCodec<Fields...>, EncodingCodec<FieldList<Fields...>> {
         RecordCodec<Fields...>::measure_source(value, cursor);
     }
     template<EncodeSourceFor<FieldList> T>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const T& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const T& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(noexcept(RecordCodec<Fields...>::write_source(bytes, offset, value, cursor))) {
         RecordCodec<Fields...>::write_source(bytes, offset, value, cursor);
     }
@@ -364,7 +364,7 @@ struct Record : FieldList<Fields...>, BorrowedView<View>, EncodingCodec<Record<V
         } else return false;
     }();
     template<EncodeSourceFor<FieldList<Fields...>> T>
-    static void write_source(std::span<std::byte> bytes, std::size_t offset, const T& INTRLAY_RESTRICT value, detail::Cursor& cursor)
+    static void write_source(std::span<std::byte> bytes, std::size_t offset, const T& INTRLAY_RESTRICT value, detail::WriteCursor auto& cursor)
         noexcept(native_layout<T> || noexcept(FieldList<Fields...>::write_source(bytes, offset, value, cursor))) {
         if constexpr (native_layout<T>) std::memcpy(bytes.data() + offset, std::addressof(value), Size);
         else FieldList<Fields...>::write_source(bytes, offset, value, cursor);

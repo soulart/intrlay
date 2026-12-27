@@ -123,13 +123,14 @@ chosen JavaScript bridge.
 
 Scalar fields use Dart's numeric types. Numeric sequences, fixed arrays, and
 explicit numeric projections use typed lists such as `Float32List`;
-structural collections retain typed child views. See
+collections of records return typed child views. See
 [projections](../reference/annotations.mdx#projections) for API options.
 
 Optional values use nullable types. Nested states such as an absent optional and
 a present optional containing `null` remain distinct through `Some` wrappers.
-Composite getters cache child views and reread optional/variant state after
-replacement. Obtain the active child again when that state changes.
+Keep a child view in a local variable for repeated reads. Use
+[`getInto`](../concepts/storage.mdx#reuse-a-view) to reuse an element view.
+Obtain the active child again after a variant or presence change.
 
 ## Native and web execution
 

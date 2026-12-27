@@ -62,17 +62,12 @@ extension type const FixedArrayInput<T>._(List<T> _value) implements Object {
   List<T>? get values => identical(_value, _zeroedFixedArray) ? null : _value;
 }
 
-Uint8List _prepareWriteBytes(Uint8List bytes, int size, int alignment) {
-  if (bytes.length < size || bytes.offsetInBytes % alignment != 0) {
-    throw ArgumentError('buffer capacity or alignment');
-  }
-  final result = Uint8List.sublistView(bytes, 0, size);
-  for (var offset = 0; offset < size; offset += _zeroBytes.length) {
-    final remaining = size - offset;
+void _clear(Uint8List bytes, int start, int end) {
+  for (var offset = start; offset < end; offset += _zeroBytes.length) {
+    final remaining = end - offset;
     final count = remaining < _zeroBytes.length ? remaining : _zeroBytes.length;
-    result.setRange(offset, offset + count, _zeroBytes);
+    bytes.setRange(offset, offset + count, _zeroBytes);
   }
-  return result;
 }
 
 /// Reads a signed little-endian integer. JavaScript precision follows Dart's int.
@@ -137,13 +132,24 @@ int utf8ByteLength(String value) {
 class Cursor {
   int end;
 
-  Cursor(this.end);
+  final Uint8List? _destination;
 
-  int reserve(int size, int alignment) {
+  Cursor(this.end) : _destination = null;
+
+  Cursor.inPlace(Uint8List bytes, this.end) : _destination = bytes;
+
+  int reserve(int size, int alignment, {bool clearPayload = true}) {
+    final previous = end;
     final start = ((end + alignment - 1) ~/ alignment) * alignment;
     end = start + size;
     if (size < 0 || end > 0xffffffff) {
       throw RangeError('Intrlay buffer exceeds u32 capacity');
+    }
+    final bytes = _destination;
+    if (bytes != null) {
+      if (end > bytes.length) throw ArgumentError('insufficient buffer capacity');
+      final limit = clearPayload ? end : start;
+      if (limit != previous) _clear(bytes, previous, limit);
     }
     return start;
   }
@@ -170,10 +176,6 @@ class Storage {
   Storage(this.bytes)
       : data = ByteData.sublistView(bytes);
 
-  /// Borrows exactly [size] bytes and clears all padding before encoding.
-  factory Storage.forWrite(Uint8List bytes, int size, int alignment) =>
-      Storage(_prepareWriteBytes(bytes, size, alignment));
-
   int u32(int offset) => data.getUint32(offset, Endian.little);
 
   @pragma('vm:prefer-inline')
@@ -195,12 +197,35 @@ final class WriteStorage extends Storage {
   final bool _aligned;
   WriteStorage._(super.bytes, {bool aligned = true}) : _aligned = aligned;
 
+  /// Check and initialize the header. The cursor initializes later reservations.
+  factory WriteStorage.inPlace(Uint8List bytes, int headerSize, int alignment,
+      {bool clearHeader = true}) {
+    _prepareHeader(bytes, headerSize, alignment, clearHeader);
+    return WriteStorage._(bytes);
+  }
+
+  /// Limit storage to the complete fixed encoding before creating any views.
+  factory WriteStorage.fixed(Uint8List bytes, int size, int alignment,
+      {bool clearHeader = true}) {
+    _prepareHeader(bytes, size, alignment, clearHeader);
+    return WriteStorage._(bytes.length == size
+        ? bytes
+        : Uint8List.sublistView(bytes, 0, size));
+  }
+
+  static void _prepareHeader(Uint8List bytes, int headerSize, int alignment, bool clearHeader) {
+    if (bytes.length < headerSize || bytes.offsetInBytes % alignment != 0) {
+      throw ArgumentError('buffer capacity or alignment');
+    }
+    if (clearHeader) _clear(bytes, 0, headerSize);
+  }
+
+  /// Only the occupied prefix belongs to the returned view.
+  Storage prefix(int length) =>
+      length == bytes.length ? this : Storage(Uint8List.sublistView(bytes, 0, length));
+
   /// Allocates zero-initialized storage without a second clearing pass.
   factory WriteStorage.allocate(int size) => WriteStorage._(Uint8List(size));
-
-  /// Borrows and clears the encoded region, preserving the caller's other bytes.
-  factory WriteStorage.forWrite(Uint8List bytes, int size, int alignment) =>
-      WriteStorage._(_prepareWriteBytes(bytes, size, alignment));
 
   late final Uint16List _uint16 = bytes.buffer.asUint16List(
     bytes.offsetInBytes, bytes.length ~/ 2,

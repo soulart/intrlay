@@ -7,6 +7,7 @@ import * as elements from "../../target/view-configuration/elements.js";
 import * as enabled from "../../target/view-configuration/enabled.js";
 import * as filtered from "../../target/view-configuration/filtered.js";
 import * as projections from "../../target/view-configuration/projections.js";
+import * as reuse from "../../target/view-configuration/reuse.js";
 import * as defaults from "../../target/view-configuration/defaults.js";
 import * as flattened from "../../target/view-configuration/flattened.js";
 import * as transparent from "../../target/view-configuration/transparent.js";
@@ -28,6 +29,21 @@ import * as projectionTargets from "../../target/view-configuration/projection_t
 import * as projectionExports from "../../target/view-configuration/projection_exports.js";
 
 const bytes = () => new Uint8Array(fs.readFileSync("target/view-configuration/read.bin"));
+const policy = reuse.ReusePolicyView.create({
+    points: [{ x: 1, y: 2 }],
+    fixed: [{ x: 3, y: 4 }, { x: 5, y: 6 }],
+    pinned: [{ rebind: 7 }],
+});
+assert.equal("rebind" in policy, false);
+assert.equal("rebind" in policy.points, false);
+assert.equal("getInto" in policy.points, false);
+assert.equal("getInto" in policy.pinned, false);
+assert.equal(policy.pinned.get(0).rebind, 7);
+const reused = policy.points.get(0);
+assert.equal(reused.x, 1);
+policy.fixed.getInto(1, reused);
+assert.equal(reused.x, 5);
+
 const sample = new read.ReadFrameView(bytes());
 for (const [point, expected] of [
     [sample.position, 1], [sample.optional, 4], [sample.points.get(0), 6],

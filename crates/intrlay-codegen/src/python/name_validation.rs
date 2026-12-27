@@ -70,7 +70,7 @@ pub fn validate(generation: &GenerationPlan) -> Result<(), GenerateError> {
     let views = &generation.views.types;
     for &id in &generation.views.emitted {
         declarations.declaration(&views.nodes[id].view_name, "view")?;
-        view_members(views, id)?;
+        view_members(views, id, generation.views.storage[&id])?;
     }
     shared::input_view_aliases(generation, &mut declarations)?;
     for (alias, id) in &views.exports {
@@ -122,7 +122,11 @@ fn enum_member(input: &str, name: &str) -> Result<(), GenerateError> {
     Ok(())
 }
 
-fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
+fn view_members(
+    plan: &TypeGraph,
+    id: Id,
+    storage: crate::api::ViewStorage,
+) -> Result<(), GenerateError> {
     let node = &plan.nodes[id];
     let mut members = Scope::new(plan);
     members.reserve_all(
@@ -171,23 +175,27 @@ fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
         ],
         "view infrastructure",
     );
-    let mut body = String::new();
-    let descriptors = super::view_members(&mut body, id, node, plan)?;
-    if descriptors || body.contains("self._offset") {
+    if storage == crate::api::ViewStorage::Offset {
         members.member("_offset", "view infrastructure")?;
     }
-    for key in ["element_offset", "element_count"] {
-        if body.contains(&format!("$[{key}]")) {
-            members.runtime_member(key, "cached collection layout")?;
-        }
+    for key in storage.collection_fields() {
+        members.runtime_member(key, "cached collection layout")?;
     }
     // Inherited storage names are literal; only these generated declarations
     // follow the naming policy. Check them against each other and the base API.
     for key in ["byte_size", "alignment", "storage"] {
         members.runtime_member(key, "view infrastructure")?;
     }
+    if node.options.emits_rebind() {
+        members.runtime_member("rebind", "reusable view")?;
+    }
     if node.options.generation.create {
-        for key in ["create", "create_in_place", "compute_byte_length"] {
+        for key in [
+            "create",
+            "create_in_place",
+            "write_into",
+            "compute_byte_length",
+        ] {
             members.runtime_member(key, "view construction")?;
         }
     }
@@ -206,6 +214,9 @@ fn view_members(plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
             // Python's collection methods retain their language-defined names.
             members.member("__len__", "collection length")?;
             let api = CollectionAccessors::new(plan, node, element);
+            if api.get_into.is_some() {
+                members.runtime_member("get_into", "reusable element getter")?;
+            }
             if api.getter {
                 members.member("__getitem__", "collection element getter")?;
                 members.member("__iter__", "collection iterator")?;

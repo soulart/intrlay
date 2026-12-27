@@ -197,7 +197,8 @@ void _rejectCount<T>(T input, int Function(T) measure, Object Function(T) create
   _expectRangeError(() => create(input));
   final owner = Uint8List(96)..fillRange(0, 96, 0xa5);
   _expectRangeError(() => createInPlace(Uint8List.sublistView(owner, 16, 80), input));
-  _check(owner.every((value) => value == 0xa5));
+  _check(owner.take(16).every((value) => value == 0xa5));
+  _check(owner.skip(80).every((value) => value == 0xa5));
 }
 
 // Invalid counts must be rejected before indexing or allocating their elements.

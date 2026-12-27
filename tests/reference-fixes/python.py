@@ -56,7 +56,7 @@ projected = items.get_projected(0)
 assert projected is not None and projected.value is not None and projected.value[0] == 12.0
 cached = reads(2, lambda: view.cached)
 assert cached is not None and cached.value is not None
-assert reads(0, lambda: view.cached) is cached
+assert reads(2, lambda: view.cached) is not cached
 cached.value.value = 23
 fresh = FixtureView(owned.storage.bytes).cached
 assert fresh is not None and fresh.value is not None and fresh.value.value == 23
@@ -64,7 +64,7 @@ projected = reads(2, lambda: view.projected)
 assert projected is not None and projected.value is not None and projected.value[0] == 14.0
 lanes = reads(2, lambda: view.lanes)
 assert list(lanes) == [15.0, 0.0, 0.0, 0.0, 16.0, 0.0, 0.0, 0.0]
-assert reads(0, lambda: view.lanes) is lanes
+assert reads(2, lambda: view.lanes) is not lanes
 selected = view.choice.selected_scalar
 assert selected is not None and selected.value is not None and selected.value.value == 17
 selected_child = view.choice.selected_child
@@ -76,7 +76,7 @@ assert no_payload is not None and no_payload.value is None
 no_inner = ChoiceView.create({'kind': ChoiceKind.Selected, 'scalar': Some(None), 'child': Some(None)})
 no_inner_payload = no_inner.selected_child
 assert no_inner_payload is not None and no_inner_payload.value is not None
-assert no_inner_payload.value.value is None and no_inner.selected_child is no_inner_payload
+assert no_inner_payload.value.value is None and no_inner.selected_child is not no_inner_payload
 assert len(view.empty) == len(view.empty_items) == 0
 assert view.before == 19 and view.after == 20
 read_only = view.read_only
@@ -92,10 +92,10 @@ assert nested is not None and nested.value == 32
 assert values[0] == 33 and items[0].scalar == 34
 assert DeepRootView.create(35).value == 35
 root = CachedRootView.create(Some({'value': 36}))
-assert root.value is root.value
+assert root.value is not root.value
 root_value = root.value
 assert root_value is not None and root_value.value is not None and root_value.value.value == 36
 assert CachedRootView.create(None).value is None
 root_none = CachedRootView.create(Some(None)).value
 assert root_none is not None and root_none.value is None
-print('Python reference loads: values, mutation, cache identity, bytes, and exact read counts passed')
+print('Python reference loads: values, mutation, independent views, bytes, and exact read counts passed')

@@ -4,11 +4,10 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors},
+    api::{Accessor, CollectionAccessors, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
-mod api;
 mod documentation;
 mod field_helpers;
 mod indexed;
@@ -22,7 +21,7 @@ pub(crate) use names::reference as reference_name;
 
 pub const BACKEND: crate::backend::Backend = crate::backend::Backend {
     language: intrlay_schema::Language::Python,
-    api: &api::Api,
+    api: &crate::api::DefaultApi,
     naming_policy: names::policy,
     reserved_declarations: &[
         "_intrlay",
@@ -81,7 +80,13 @@ pub fn generate(
     let view_plan = &generation.views.types;
     for &id in &generation.views.emitted {
         let node = &view_plan.nodes[id];
-        view(&mut output, id, node, view_plan)?;
+        view(
+            &mut output,
+            id,
+            node,
+            view_plan,
+            generation.views.storage[&id],
+        )?;
     }
     for (alias, original) in private_aliases(generation)? {
         writeln!(output, "\n{alias} = {original}")?;
@@ -433,7 +438,7 @@ fn write(output: &mut String, id: Id, node: &Node, plan: &TypeGraph) -> Result<(
         Kind::Array { length: 0, .. } => {}
         Kind::String => writeln!(
             output,
-            "    data = value.encode('utf-8')\n    payload_offset = cursor.reserve(_builtins.len(data), 1)\n    storage.u32[offset // 4] = payload_offset - offset\n    storage.u32[offset // 4 + 1] = _builtins.len(data)\n    storage.bytes[payload_offset:payload_offset + _builtins.len(data)] = data"
+            "    data = value.encode('utf-8')\n    payload_offset = cursor.reserve(_builtins.len(data), 1, clear_payload=False)\n    storage.u32[offset // 4] = payload_offset - offset\n    storage.u32[offset // 4 + 1] = _builtins.len(data)\n    storage.bytes[payload_offset:payload_offset + _builtins.len(data)] = data"
         )?,
         Kind::Record(fields) => {
             if fields.is_empty() {
@@ -500,9 +505,14 @@ fn write_array(
 ) -> Result<(), GenerateError> {
     let element_node = &plan.nodes[element];
     if matches!(node.kind, Kind::Sequence(_)) {
+        let clear = if plan.writes_all_bytes(element) {
+            ", clear_payload=_builtins.isinstance(value, _builtins.int)"
+        } else {
+            ""
+        };
         writeln!(
             output,
-            "    length = _intrlay.count(value)\n    payload_offset = cursor.reserve(length * {}, {})\n    storage.u32[offset // 4] = payload_offset - offset\n    storage.u32[offset // 4 + 1] = length",
+            "    length = _intrlay.count(value)\n    payload_offset = cursor.reserve(length * {}, {}{clear})\n    storage.u32[offset // 4] = payload_offset - offset\n    storage.u32[offset // 4 + 1] = length",
             element_node.layout.size(),
             element_node.layout.alignment()
         )?;
@@ -561,50 +571,22 @@ fn write_enum(
     Ok(())
 }
 
-fn view(output: &mut String, id: Id, node: &Node, plan: &TypeGraph) -> Result<(), GenerateError> {
+fn view(
+    output: &mut String,
+    id: Id,
+    node: &Node,
+    plan: &TypeGraph,
+    storage: ViewStorage,
+) -> Result<(), GenerateError> {
     let name = plan.view_name(id);
-    let mut members = String::new();
-    let descriptors = view_members(&mut members, id, node, plan)?;
-    let base = if descriptors || members.contains("self._offset") {
+    let base = if storage == ViewStorage::Offset {
         "View"
     } else {
         "BufferView"
     };
     writeln!(output, "\n\nclass {name}(_intrlay.{base}):")?;
     documentation::write(output, &node.docs, "    ")?;
-    let fields: Vec<_> = match &node.kind {
-        Kind::Record(fields) => fields.iter().map(|field| (field, None)).collect(),
-        Kind::Enum(variants) => variants
-            .iter()
-            .flat_map(|variant| {
-                variant
-                    .fields
-                    .iter()
-                    .map(move |field| (field, Some(variant)))
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut cached: Vec<_> = fields
-        .into_iter()
-        .filter_map(|(field, variant)| {
-            let api = Accessor::field(plan, node, field, variant);
-            api.cache.map(|cache| {
-                let ty = if variant.is_some() {
-                    optional_type(plan, field.ty, false)
-                } else {
-                    projected_type(plan, field.ty, field.options.exposure)
-                };
-                (cache, ty)
-            })
-        })
-        .collect();
-    if matches!(node.kind, Kind::Optional { .. } | Kind::Boxed(_))
-        && let Some(cache) = Accessor::root(plan, id)?.cache
-    {
-        cached.push((cache, output_type(plan, id)));
-    }
-    view_storage(output, node, &cached, &members)?;
+    view_storage(output, node, storage)?;
     if node.options.generation.create {
         let input = input_type(plan, id);
         let compute_size = compute_size(plan, id)?;
@@ -614,11 +596,28 @@ fn view(output: &mut String, id: Id, node: &Node, plan: &TypeGraph) -> Result<()
             "  # noqa: ARG004 - Keep the public value keyword for fixed-size inputs."
         };
         let writer = names::reference(&crate::symbols::codec_function(plan, "write", id)?);
-        let check_extent = if plan.has_payload(id) {
-            ", check_extent=True"
+        let clear_header = if plan.writes_all_bytes(id) {
+            ", clear_header=False"
         } else {
             ""
         };
+        let (owned, borrowed, end) = if plan.has_payload(id) {
+            (
+                format!(
+                    "cursor = _intrlay.Cursor(cls.$[byte_size])\n        {writer}(storage, 0, value, cursor)\n        cursor.finish(size)"
+                ),
+                format!(
+                    "cursor = _intrlay.Cursor(cls.$[byte_size], storage.bytes)\n        {writer}(storage, 0, value, cursor)"
+                ),
+                "cursor.end",
+            )
+        } else {
+            let write = format!("{writer}(storage, 0, value, None)");
+            (write.clone(), write, "cls.$[byte_size]")
+        };
+        let in_place = format!(
+            "storage = _intrlay.Storage.in_place(buffer, cls.$[byte_size], cls.$[alignment]{clear_header})\n        {borrowed}"
+        );
         writeln!(
             output,
             r"
@@ -629,84 +628,82 @@ fn view(output: &mut String, id: Id, node: &Node, plan: &TypeGraph) -> Result<()
     @_builtins.classmethod
     def $[create](cls, value: {input}) -> _typing.Self:
         size = cls.$[compute_byte_length](value)
-        return _intrlay.initialize(
-            cls, _intrlay.allocate(size, cls.$[alignment]), value, size,
-            cls.$[byte_size], cls.$[alignment], {writer}{check_extent}
-        )
+        storage = _intrlay.Storage(_intrlay.allocate(size, cls.$[alignment]))
+        {owned}
+        return cls(storage)
 
     @_builtins.classmethod
     def $[create_in_place](cls, buffer: _abc.Buffer, value: {input}) -> _typing.Self:
-        return _intrlay.initialize(
-            cls, buffer, value, cls.$[compute_byte_length](value),
-            cls.$[byte_size], cls.$[alignment], {writer}{check_extent}
-        )"
+        {in_place}
+        return cls(storage.prefix({end}))
+
+    @_builtins.classmethod
+    def $[write_into](cls, buffer: _abc.Buffer, value: {input}) -> _builtins.int:
+        {in_place}
+        return {end}"
         )?;
     }
-    output.push_str(&members);
-    Ok(())
+    view_members(output, id, node, plan)
 }
 
 fn view_storage(
     output: &mut String,
     node: &Node,
-    cached: &[(crate::plan::ViewCache, String)],
-    members: &str,
+    storage: ViewStorage,
 ) -> Result<(), GenerateError> {
-    let mut slots = cached
+    let collection_fields = storage.collection_fields();
+    let slots = collection_fields
         .iter()
-        .flat_map(|(cache, _)| std::iter::once(&cache.value).chain(cache.state.iter()))
-        .map(|name| format!("\"{name}\","))
+        .map(|key| format!("\"$[{key}]\","))
         .collect::<Vec<_>>()
         .join(" ");
-    let collection_fields: Vec<_> = ["element_offset", "element_count"]
-        .into_iter()
-        .filter(|key| members.contains(&format!("$[{key}]")))
-        .collect();
-    for key in &collection_fields {
-        write!(slots, " \"$[{key}]\",")?;
-    }
     writeln!(
         output,
         "    __slots__ = ({slots})\n    $[byte_size]: _typing.ClassVar[_builtins.int] = {}\n    $[alignment]: _typing.ClassVar[_builtins.int] = {}",
         node.layout.size(),
         node.buffer_alignment
     )?;
-    for key in &collection_fields {
+    for key in collection_fields {
         writeln!(output, "    $[{key}]: _builtins.int")?;
     }
-    if !collection_fields.is_empty() || !cached.is_empty() {
-        for (cache, ty) in cached {
-            writeln!(output, "    {}: {ty} | _intrlay.CacheState", cache.value)?;
-            if let Some(state) = &cache.state {
-                writeln!(output, "    {state}: _builtins.int")?;
-            }
-        }
+    let reusable = node.options.emits_rebind();
+    if !collection_fields.is_empty() {
         writeln!(
             output,
             "\n    def __init__(self, buffer: _abc.Buffer | _intrlay.Storage, offset: _builtins.int = 0) -> None:\n        super().__init__(buffer, offset)"
         )?;
-        if collection_fields.contains(&"element_offset") {
-            writeln!(
-                output,
-                "        self.$[element_offset] = offset + self._storage.u32[offset // 4]"
-            )?;
+        if reusable {
+            writeln!(output, "        self.$[rebind](self._storage, offset)")?;
+        } else {
+            writeln!(output, "        storage = self._storage")?;
         }
-        if collection_fields.contains(&"element_count") {
-            writeln!(
-                output,
-                "        self.$[element_count] = self._storage.u32[offset // 4 + 1]"
-            )?;
+    }
+    if reusable {
+        let unused = if storage.fields().is_empty() {
+            "  # noqa: ARG002 - Keep the public offset keyword."
+        } else {
+            ""
+        };
+        writeln!(
+            output,
+            "\n    def $[rebind](self, storage: _intrlay.Storage, offset: _builtins.int = 0) -> None:{unused}\n        self._storage = storage"
+        )?;
+        if storage == ViewStorage::Offset {
+            writeln!(output, "        self._offset = offset")?;
         }
-        for (cache, _) in cached {
-            writeln!(
-                output,
-                "        self.{} = _intrlay.CacheState.UNINITIALIZED",
-                cache.value
-            )?;
-            if let Some(state) = &cache.state {
-                writeln!(output, "        self.{state} = -1")?;
-            }
-        }
+    }
+    // Collections initialize their layout in rebind or directly in __init__.
+    if collection_fields.contains(&"element_offset") {
+        writeln!(
+            output,
+            "        self.$[element_offset] = offset + storage.u32[offset // 4]"
+        )?;
+    }
+    if collection_fields.contains(&"element_count") {
+        writeln!(
+            output,
+            "        self.$[element_count] = storage.u32[offset // 4 + 1]"
+        )?;
     }
     // Keep runtime descriptors on the direct private slot. The public property
     // follows naming policy without adding a property lookup to field reads.
@@ -722,9 +719,7 @@ fn view_members(
     id: Id,
     node: &Node,
     plan: &TypeGraph,
-) -> Result<bool, GenerateError> {
-    // Runtime property descriptors read the record offset indirectly.
-    let mut descriptors = false;
+) -> Result<(), GenerateError> {
     if node.options.value_generation().setters && !plan.has_payload(id) {
         let writer = names::reference(&crate::symbols::codec_function(plan, "write", node.codec)?);
         writeln!(
@@ -737,7 +732,7 @@ fn view_members(
         Kind::Record(fields) => {
             for field in fields {
                 let api = Accessor::field(plan, node, field, None);
-                descriptors |= property(output, plan, field, &api, None)?;
+                property(output, plan, field, &api, None)?;
             }
         }
         Kind::Enum(variants) => {
@@ -750,7 +745,7 @@ fn view_members(
             for variant in variants {
                 for field in &variant.fields {
                     let api = Accessor::field(plan, node, field, Some(variant));
-                    descriptors |= property(output, plan, field, &api, Some(variant.tag))?;
+                    property(output, plan, field, &api, Some(variant.tag))?;
                 }
             }
         }
@@ -775,7 +770,7 @@ fn view_members(
                 writeln!(
                     output,
                     "        {}",
-                    load::body(plan, &read, api.cache.as_ref()).replace('\n', "\n        ")
+                    load::body(plan, &read).replace('\n', "\n        ")
                 )?;
             }
             if let Some(setter) = &api.setter {
@@ -796,7 +791,7 @@ fn view_members(
             }
         }
     }
-    Ok(descriptors)
+    Ok(())
 }
 
 fn sequence_view(
@@ -833,10 +828,34 @@ fn sequence_view(
                     ),
                     exposure: plan.nodes[element].options.exposure,
                     tag: None
-                },
-                None
+                }
             )
             .replace('\n', "\n        ")
+        )?;
+    }
+    if let Some(target) = &api.get_into {
+        let mut position = format!(
+            "({position}) + index * {}",
+            plan.nodes[element].layout.size()
+        );
+        writeln!(
+            output,
+            "\n    def $[get_into](self, index: _builtins.int, result: {}) -> None:\n        if index < 0 or index >= _builtins.len(self):\n            raise _builtins.IndexError(index)",
+            names::reference(&plan.view_name(target.id))
+        )?;
+        if target.indirections > 0 {
+            writeln!(output, "        position = {position}")?;
+            for _ in 0..target.indirections {
+                writeln!(
+                    output,
+                    "        position += self._storage.u32[position // 4]"
+                )?;
+            }
+            position = "position".into();
+        }
+        writeln!(
+            output,
+            "        result.$[rebind](self._storage, {position})"
         )?;
     }
     if let Some(mutation) = &api.setter {
@@ -873,7 +892,7 @@ fn property(
     field: &Field,
     api: &Accessor,
     tag: Option<u32>,
-) -> Result<bool, GenerateError> {
+) -> Result<(), GenerateError> {
     let offset = format!("self._offset + {}", field.offset);
     field_helpers::emit(
         output,
@@ -893,7 +912,7 @@ fn value_property(
     field: &Field,
     api: &Accessor,
     tag: Option<u32>,
-) -> Result<bool, GenerateError> {
+) -> Result<(), GenerateError> {
     let generation = api.generation;
     let name = &api.name;
     let offset = format!("self._offset + {}", field.offset);
@@ -915,19 +934,18 @@ fn value_property(
             let factory = format!("{scalar:?}_field").to_lowercase();
             let value = format!("_intrlay.{factory}({}{doc})", field.offset);
             writeln!(output, "\n    {name} = {value}")?;
-            return Ok(true);
+            return Ok(());
         }
-        // Cached composite getters keep direct slot access on the hot path.
-        if !plan.caches_view(field.ty)
+        if !plan.borrows_content(field.ty)
             && (!generation.setters || plan.mutation(field.ty).is_none())
+            && plan.read_uses_offset(field.ty, field.options.exposure)
             && let Some(value) = load::expression(plan, field.ty, &offset, field.options.exposure)
-                .filter(|value| value.contains("self._offset"))
         {
             writeln!(
                 output,
                 "\n    {name}: _intrlay.ReadField[{ty}] = _intrlay.read_field(\n        lambda self: {value}{doc}\n    )"
             )?;
-            return Ok(true);
+            return Ok(());
         }
     }
     let has_getter = api.getter;
@@ -955,7 +973,7 @@ fn value_property(
         writeln!(
             output,
             "        {}",
-            load::body(plan, &read, api.cache.as_ref()).replace('\n', "\n        ")
+            load::body(plan, &read).replace('\n', "\n        ")
         )?;
     }
     if let Some(setter) = &api.setter {
@@ -987,7 +1005,7 @@ fn value_property(
             mutation::body(plan, mutation, &offset)?
         )?;
     }
-    Ok(false)
+    Ok(())
 }
 
 fn input_type(plan: &TypeGraph, id: Id) -> String {
@@ -1063,8 +1081,8 @@ fn scalar_type(scalar: Scalar) -> &'static str {
     }
 }
 
-fn scalar_access(scalar: Scalar, storage: &str, offset: &str) -> String {
-    let array = match scalar {
+fn scalar_array(scalar: Scalar) -> &'static str {
+    match scalar {
         Scalar::Bool | Scalar::U8 => "u8",
         Scalar::I8 => "i8",
         Scalar::I16 => "i16",
@@ -1075,7 +1093,11 @@ fn scalar_access(scalar: Scalar, storage: &str, offset: &str) -> String {
         Scalar::U64 => "u64",
         Scalar::F32 => "f32",
         Scalar::F64 => "f64",
-    };
+    }
+}
+
+fn scalar_access(scalar: Scalar, storage: &str, offset: &str) -> String {
+    let array = scalar_array(scalar);
     if scalar.layout().size() == 1 {
         format!("{storage}.{array}[{offset}]")
     } else {

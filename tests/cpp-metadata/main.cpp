@@ -438,12 +438,14 @@ int main(int argc, char** argv) {
     };
     rejects_valueless([&] { generated::OrdinaryChoiceView::compute_byte_length(valueless); });
     rejects_valueless([&] { generated::OrdinaryChoiceView::create(valueless); });
-    alignas(4) std::array<std::byte, 32> untouched;
-    untouched.fill(std::byte{0xa5});
-    rejects_valueless([&] { generated::OrdinaryChoiceView::create_in_place(untouched, valueless); });
-    assert(std::ranges::all_of(untouched, [](auto byte) { return byte == std::byte{0xa5}; }));
+    alignas(4) std::array<std::byte, 32> destination_bytes;
+    destination_bytes.fill(std::byte{0xa5});
+    rejects_valueless([&] { generated::OrdinaryChoiceView::create_in_place(destination_bytes, valueless); });
+    // The failed write may already have initialized the inline header.
+    auto spare = std::span(destination_bytes).subspan(generated::OrdinaryChoiceView::byte_size);
+    assert(std::ranges::all_of(spare, [](auto byte) { return byte == std::byte{0xa5}; }));
     intrlay::detail::Cursor invalid_cursor{generated::OrdinaryChoiceView::byte_size};
-    rejects_valueless([&] { OrdinaryMetadata::write(untouched, 0, valueless, invalid_cursor); });
+    rejects_valueless([&] { OrdinaryMetadata::write(destination_bytes, 0, valueless, invalid_cursor); });
 
     auto whole = generated::WholeChoiceView::create(native::WholeChoice{native::Child{31, 37}});
     auto whole_copy = generated::WholeChoiceView::create(

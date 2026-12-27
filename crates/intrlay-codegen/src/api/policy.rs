@@ -1,10 +1,8 @@
 //! Target-owned API decisions used by both name validation and source emission.
 
-use intrlay_schema::Exposure;
-
 use crate::{
     names::Names,
-    plan::{Field, Id, TypeGraph, Variant},
+    plan::{Field, TypeGraph, Variant},
 };
 
 use super::Accessor;
@@ -17,8 +15,6 @@ pub enum ViewName<'a> {
 
 /// Placement and representation of the value described by an accessor.
 pub struct AccessorContext<'a> {
-    pub ty: Id,
-    pub exposure: Exposure,
     pub variant: Option<&'a Variant>,
     pub root: bool,
 }
@@ -66,16 +62,7 @@ pub trait ApiPolicy: Sync {
         plan.names.method(&format!("set_{name}"), false)
     }
 
-    fn cache_field(&self, names: &Names, name: &str) -> String {
-        names.symbol(
-            name,
-            crate::SymbolKind::Field,
-            Some(crate::Visibility::Private),
-            &[],
-        )
-    }
-
-    /// Adds target-only declarations after the common getter/setter/cache decisions.
+    /// Adds target-only declarations after the common getter/setter decisions.
     fn customize_accessor(
         &self,
         _plan: &TypeGraph,

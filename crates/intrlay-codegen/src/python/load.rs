@@ -2,7 +2,7 @@
 
 use intrlay_schema::Exposure;
 
-use crate::plan::{Id, Kind, TypeGraph, ViewCache};
+use crate::plan::{Id, Kind, TypeGraph};
 
 pub(super) struct Read<'a> {
     pub id: Id,
@@ -11,63 +11,32 @@ pub(super) struct Read<'a> {
     pub tag: Option<(u32, &'a str)>,
 }
 
-/// Unchecked indexed getters can return a unit without consulting the index.
-pub(super) fn uses_index(plan: &TypeGraph, id: Id, exposure: Exposure) -> bool {
-    let read = Read {
-        id,
-        exposure,
-        offset: "$[argument:index]",
-        tag: None,
-    };
-    body(plan, &read, None).contains("$[argument:index]")
-}
-
-pub(super) fn body(plan: &TypeGraph, read: &Read<'_>, cache: Option<&ViewCache>) -> String {
+pub(super) fn body(plan: &TypeGraph, read: &Read<'_>) -> String {
     let mut lines = Vec::new();
     if let Some((tag, offset)) = read.tag {
         lines.push(format!(
             "if self._storage.u32[({offset}) // 4] != {tag}:\n    return None"
         ));
     }
-    if let Some(cache) = cache.filter(|cache| cache.state.is_none()) {
-        let cache = &cache.value;
-        lines.push(format!(
-            "if self.{cache} is not _intrlay.CacheState.UNINITIALIZED:\n    return self.{cache}"
-        ));
-    }
     let wrappers = usize::from(read.tag.is_some() && plan.nullable_value(read.id));
     if let Some(value) = expression(plan, read.id, read.offset, read.exposure) {
-        lines.push(finish(&value, wrappers, cache, read.id));
+        lines.push(finish(&value, wrappers));
     } else {
         lines.push(format!("position = {}", read.offset));
-        follow(plan, read.id, read.exposure, wrappers, cache, &mut lines);
+        follow(plan, read.id, read.exposure, wrappers, &mut lines);
     }
     lines.join("\n")
 }
 
-fn follow(
-    plan: &TypeGraph,
-    id: Id,
-    exposure: Exposure,
-    wrappers: usize,
-    cache: Option<&ViewCache>,
-    lines: &mut Vec<String>,
-) {
+fn follow(plan: &TypeGraph, id: Id, exposure: Exposure, wrappers: usize, lines: &mut Vec<String>) {
     if let Some(value) = expression(plan, id, "position", exposure) {
-        lines.push(finish(&value, wrappers, cache, id));
+        lines.push(finish(&value, wrappers));
         return;
     }
     if !matches!(exposure, Exposure::TypedArray(_))
         && let Some(field) = plan.folded_field(id)
     {
-        follow(
-            plan,
-            field.ty,
-            field.options.exposure,
-            wrappers,
-            cache,
-            lines,
-        );
+        follow(plan, field.ty, field.options.exposure, wrappers, lines);
         return;
     }
     if let Exposure::TypedArray(scalar) = exposure {
@@ -81,14 +50,11 @@ fn follow(
         } else {
             (plan.nodes[id].layout.size() / scalar.layout().size()).to_string()
         };
-        let storage = super::scalar_access(scalar, "self._storage", "0");
-        let storage = storage.split('[').next().unwrap_or(&storage);
+        let array = super::scalar_array(scalar);
         lines.push(format!("start = position // {}", scalar.layout().size()));
         lines.push(finish(
-            &format!("{storage}[start:start + {length}]"),
+            &format!("self._storage.{array}[start:start + {length}]"),
             wrappers,
-            cache,
-            id,
         ));
         return;
     }
@@ -100,12 +66,11 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers,
-                cache,
                 lines,
             );
         }
         Kind::Optional { value, offset } => {
-            let absent = finish("None", wrappers, cache, id).replace('\n', "\n    ");
+            let absent = finish("None", wrappers);
             lines.push(format!("if self._storage.u8[position] == 0:\n    {absent}"));
             lines.push(format!("position += {offset}"));
             follow(
@@ -113,7 +78,6 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers + usize::from(plan.nullable_value(value)),
-                cache,
                 lines,
             );
         }
@@ -127,7 +91,10 @@ pub(super) fn expression(
     offset: &str,
     exposure: Exposure,
 ) -> Option<String> {
-    if let Exposure::TypedArray(_) = exposure {
+    if let Exposure::TypedArray(scalar) = exposure {
+        if plan.nodes[id].layout.size() == 0 {
+            return Some(format!("self._storage.{}[:0]", super::scalar_array(scalar)));
+        }
         return None;
     }
     if let Some(field) = plan.folded_field(id) {
@@ -156,21 +123,10 @@ pub(super) fn expression(
     })
 }
 
-fn finish(value: &str, wrappers: usize, cache: Option<&ViewCache>, key: usize) -> String {
+fn finish(value: &str, wrappers: usize) -> String {
     let mut value = value.to_owned();
     for _ in 0..wrappers {
         value = format!("_intrlay.Some({value})");
     }
-    if let Some(cache) = cache {
-        let field = &cache.value;
-        if let Some(state) = &cache.state {
-            format!(
-                "if self.{field} is not _intrlay.CacheState.UNINITIALIZED and self.{state} == {key}:\n    return self.{field}\nself.{field} = {value}\nself.{state} = {key}\nreturn self.{field}"
-            )
-        } else {
-            format!("self.{field} = {value}\nreturn self.{field}")
-        }
-    } else {
-        format!("return {value}")
-    }
+    format!("return {value}")
 }

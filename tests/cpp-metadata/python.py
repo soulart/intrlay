@@ -17,7 +17,7 @@ view = WholeChoiceView.create(dict(kind=WholeChoiceKind.Value, payload=dict(valu
 assert bytes(view.storage.bytes) == (directory / "whole.bin").read_bytes()
 alias = WholeChoiceView(view.storage.bytes)
 assert alias.value is not None and alias.value.value == 31
-assert alias.value is alias.value
+assert alias.value is not alias.value
 view.set_value(dict(value=41, marker=43))
 assert alias.value.marker == 43
 view.replace(dict(kind=WholeChoiceKind.Nested, payload=[41, None]))

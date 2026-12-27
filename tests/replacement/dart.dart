@@ -19,7 +19,7 @@ void main() {
   boxed.set(null);
   check(boxedAlias.value == null);
   view.fixed.setMaybe(leaf);
-  check(fixed.maybe!.number == 7 && identical(fixed.maybe, fixed.maybe));
+  check(fixed.maybe!.number == 7 && !identical(fixed.maybe, fixed.maybe));
   view.fixed.setNested(const Some(leaf));
   check(fixed.nested!.value!.number == 7);
   view.fixed.choice.replace(const ChoiceChildInput(leaf:leaf));
@@ -74,5 +74,5 @@ void main() {
   check(aligned.fixed.choice.numbersValues![2] == 23);
   check(unaligned.before == 123 && unaligned.after == 456 && unaligned.text == 'preserved');
   check(storage[0] == 0xa5 && storage[1] == 0xa5);
-  print('Dart: in-place replacement and shared view caches passed');
+  print('Dart: in-place replacement and aliased storage passed');
 }

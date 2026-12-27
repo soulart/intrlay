@@ -93,7 +93,8 @@ void copy_native_elements(std::span<Byte> bytes, std::size_t offset, std::size_t
     if (count != 0) std::memmove(destination.data(), bytes.data() + offset, count * Stride);
 }
 
-struct Cursor {
+template<bool CheckCapacity>
+struct EncodingCursor {
     std::size_t end;
 
     std::size_t reserve(std::size_t size, std::size_t alignment) {
@@ -111,19 +112,41 @@ struct Cursor {
 
     // Combine alignment padding and, when needed, an incomplete fixed header in
     // one initialization. Fully overwritten payloads need only the padding.
-    // Measurement has checked u32 arithmetic; the factory has checked capacity.
-    // As with the codec's stores, writing requires that same, stable source.
+    // In-place writes check each reservation before touching its padding or data.
+    // Owned construction already measured the same stable input.
     template<bool ClearPayload = false>
     std::size_t reserve(std::span<std::byte> bytes, std::size_t size, std::size_t alignment) {
         const auto previous = end;
-        const auto start = (previous + alignment - 1) & ~(alignment - 1);
-        end = start + size;
+        std::size_t start;
+        if constexpr (CheckCapacity) {
+            // The header and every preceding reservation fit both limits.
+            // Test the remaining space before adding a potentially large size.
+            constexpr std::size_t maximum = std::numeric_limits<std::uint32_t>::max();
+            const auto remaining = (std::min)(maximum, bytes.size()) - previous;
+            const auto padding = (std::size_t{0} - previous) & (alignment - 1);
+            if (padding > remaining || size > remaining - padding) {
+                if (padding > maximum - previous || size > maximum - previous - padding)
+                    throw std::length_error("Intrlay buffer exceeds u32 capacity");
+                throw std::invalid_argument("buffer capacity");
+            }
+            start = previous + padding;
+            end = start + size;
+        } else {
+            start = (previous + alignment - 1) & ~(alignment - 1);
+            end = start + size;
+        }
         const auto initialized_end = ClearPayload ? end : start;
         if (initialized_end != previous)
             std::fill_n(bytes.data() + previous, initialized_end - previous, std::byte{});
         return start;
     }
 };
+
+using Cursor = EncodingCursor<false>;
+using InPlaceCursor = EncodingCursor<true>;
+
+template<class T>
+concept WriteCursor = std::same_as<T, Cursor> || std::same_as<T, InPlaceCursor>;
 
 inline std::size_t array_bytes(std::size_t count, std::size_t stride) {
     constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();

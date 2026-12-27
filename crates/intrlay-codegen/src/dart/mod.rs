@@ -4,11 +4,10 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors},
+    api::{Accessor, CollectionAccessors, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
-mod api;
 mod documentation;
 mod field_helpers;
 mod indexed;
@@ -20,7 +19,7 @@ mod numeric_input;
 
 pub const BACKEND: crate::backend::Backend = crate::backend::Backend {
     language: intrlay_schema::Language::Dart,
-    api: &api::Api,
+    api: &crate::api::DefaultApi,
     naming_policy: names::policy,
     reserved_declarations: &["intrlay", "Some", "core", "typed", "convert"],
     is_reserved_name: name_validation::is_reserved,
@@ -76,10 +75,15 @@ pub fn generate(
         }
     }
     let view_plan = &generation.views.types;
-    let borrowed = &generation.views.borrowed;
     for &id in &generation.views.emitted {
         let node = &view_plan.nodes[id];
-        view(&mut output, view_plan, id, node, borrowed.contains(&id))?;
+        view(
+            &mut output,
+            view_plan,
+            id,
+            node,
+            generation.views.storage[&id],
+        )?;
     }
     for (alias, id) in &plan.exports {
         if *alias != plan.nodes[*id].name && generation.views.emitted.contains(id) {
@@ -421,7 +425,7 @@ fn write(output: &mut String, plan: &TypeGraph, id: Id, node: &Node) -> Result<(
         Kind::Unit | Kind::Array { length: 0, .. } => {}
         Kind::String => writeln!(
             output,
-            "  final data = convert.utf8.encode(value);\n  final payloadOffset = cursor.reserve(data.length, 1);\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, data.length);\n  storage.bytes.setRange(payloadOffset, payloadOffset + data.length, data);"
+            "  final data = convert.utf8.encode(value);\n  final payloadOffset = cursor.reserve(data.length, 1, clearPayload: false);\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, data.length);\n  storage.bytes.setRange(payloadOffset, payloadOffset + data.length, data);"
         )?,
         Kind::Record(fields) => {
             for field in fields {
@@ -489,9 +493,14 @@ fn write_array(
 ) -> Result<(), GenerateError> {
     if matches!(node.kind, Kind::Sequence(_)) {
         sequence_count(output, "value.length")?;
+        let clear = if plan.writes_all_bytes(element) {
+            ", clearPayload: false"
+        } else {
+            ""
+        };
         writeln!(
             output,
-            "  final payloadOffset = cursor.reserve(count * {}, {});\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, count);",
+            "  final payloadOffset = cursor.reserve(count * {}, {}{clear});\n  storage.writeUint32(offset, payloadOffset - offset);\n  storage.writeUint32(offset + 4, count);",
             plan.nodes[element].layout.size(),
             plan.nodes[element].layout.alignment()
         )?;
@@ -548,64 +557,76 @@ fn view(
     plan: &TypeGraph,
     id: Id,
     node: &Node,
-    borrowed: bool,
+    storage: ViewStorage,
 ) -> Result<(), GenerateError> {
     let name = plan.view_name(id);
-    let mut members = String::new();
-    view_members(&mut members, plan, id, node)?;
-    // Semantic name markers identify the storage actually used by the emitted
-    // accessors, including zero-sized fields and omitted getter/setter APIs.
-    let uses_offset = members.contains("$[offset]");
     writeln!(output)?;
     documentation::write(output, &node.docs, "")?;
     writeln!(
         output,
-        "class {name} {{\n  static const core.int $[byte_size] = {};\n  static const core.int $[alignment] = {};\n  final intrlay.Storage $[storage];",
+        "class {name} {{\n  static const core.int $[byte_size] = {};\n  static const core.int $[alignment] = {};",
         node.layout.size(),
         node.buffer_alignment
     )?;
-    if matches!(node.kind, Kind::Sequence(_)) {
-        let offset_initializer = if members.contains("$[element_offset]") {
-            writeln!(output, "  final core.int $[element_offset];")?;
-            "$[element_offset] = offset + $[storage].u32(offset),\n        "
-        } else {
-            ""
-        };
-        writeln!(output, "  final core.int $[element_count];")?;
-        writeln!(
-            output,
-            "\n  {name}(typed.Uint8List bytes, [core.int offset = 0]) : this._(intrlay.Storage(bytes), offset);"
-        )?;
-        writeln!(
-            output,
-            "\n  {name}._(this.$[storage], core.int offset)\n      : {offset_initializer}$[element_count] = $[storage].u32(offset + 4);"
-        )?;
-    } else {
-        let initializer = if uses_offset {
-            writeln!(output, "  final core.int $[offset];")?;
-            ", $[offset] = offset"
-        } else {
-            ""
-        };
-        let offset = if uses_offset { "offset" } else { "_offset" };
-        writeln!(
-            output,
-            "\n  {name}(typed.Uint8List bytes, [core.int {offset} = 0]) : $[storage] = intrlay.Storage(bytes){initializer};"
-        )?;
-        if borrowed || node.options.generation.create {
-            let offset = if uses_offset {
-                "this.$[offset]"
-            } else {
-                "core.int _"
-            };
-            writeln!(output, "\n  {name}._(this.$[storage], {offset});")?;
-        }
-    }
+    binding(output, &name, storage, node.options.emits_rebind())?;
     if node.options.generation.create {
         construction(output, plan, id)?;
     }
-    output.push_str(&members);
+    view_members(output, plan, id, node)?;
     writeln!(output, "}}")?;
+    Ok(())
+}
+
+fn binding(
+    output: &mut String,
+    name: &str,
+    storage: ViewStorage,
+    reusable: bool,
+) -> Result<(), GenerateError> {
+    let (binding, modifier) = if reusable {
+        writeln!(
+            output,
+            "  intrlay.Storage $[bound_storage];\n  intrlay.Storage get $[storage] => $[bound_storage];"
+        )?;
+        ("$[bound_storage]", "")
+    } else {
+        writeln!(output, "  final intrlay.Storage $[storage];")?;
+        ("$[storage]", "final ")
+    };
+    let mut fields = Vec::new();
+    for (key, value) in [
+        ("offset", "offset"),
+        ("element_offset", "offset + storage.u32(offset)"),
+        ("element_count", "storage.u32(offset + 4)"),
+    ] {
+        if storage.fields().contains(&key) {
+            writeln!(output, "  {modifier}core.int $[{key}];")?;
+            fields.push(format!("$[{key}] = {value}"));
+        }
+    }
+    let offset = if fields.is_empty() { "_" } else { "offset" };
+    writeln!(
+        output,
+        "\n  {name}(typed.Uint8List bytes, [core.int offset = 0]) : this._(intrlay.Storage(bytes), offset);"
+    )?;
+    let mut initializers = vec![format!("{binding} = storage")];
+    initializers.extend(fields.iter().cloned());
+    writeln!(
+        output,
+        "\n  {name}._(intrlay.Storage storage, core.int {offset})\n      : {};",
+        initializers.join(",\n        ")
+    )?;
+    if !reusable {
+        return Ok(());
+    }
+    writeln!(
+        output,
+        "\n  void $[rebind](intrlay.Storage storage, [core.int {offset} = 0]) {{\n    $[bound_storage] = storage;"
+    )?;
+    for field in fields {
+        writeln!(output, "    {field};")?;
+    }
+    writeln!(output, "  }}")?;
     Ok(())
 }
 
@@ -691,17 +712,33 @@ fn construction(output: &mut String, plan: &TypeGraph, id: Id) -> Result<(), Gen
     let name = plan.view_name(id);
     let input = input_type(plan, id);
     let compute_size = compute_size(plan, id);
-    let measured_value = if plan.has_payload(id) {
-        "value"
+    let has_payload = plan.has_payload(id);
+    let measured_value = if has_payload { "value" } else { "_value" };
+    let clear_header = if plan.writes_all_bytes(id) {
+        ", clearHeader: false"
     } else {
-        "_value"
+        ""
     };
-    let write = if plan.has_payload(id) {
-        format!(
-            "final cursor = intrlay.Cursor($[byte_size]);\n    $[write:{id}](storage, 0, value, cursor);\n    cursor.finish(storage.bytes.length);"
+    let (owned, borrowed, end) = if has_payload {
+        (
+            format!(
+                "final cursor = intrlay.Cursor($[byte_size]);\n    $[write:{id}](storage, 0, value, cursor);\n    cursor.finish(storage.bytes.length);"
+            ),
+            format!(
+                "final cursor = intrlay.Cursor.inPlace(bytes, $[byte_size]);\n    $[write:{id}](storage, 0, value, cursor);"
+            ),
+            "cursor.end",
         )
     } else {
-        format!("$[write:{id}](storage, 0, value, intrlay.Cursor($[byte_size]));")
+        let write = format!("$[write:{id}](storage, 0, value, null);");
+        (write.clone(), write, "$[byte_size]")
+    };
+    // Only a returned view needs storage restricted to the encoded extent.
+    let storage_args = format!("bytes, $[byte_size], $[alignment]{clear_header}");
+    let (factory, view_storage) = if has_payload {
+        ("inPlace", "storage.prefix(cursor.end)")
+    } else {
+        ("fixed", "storage")
     };
     writeln!(
         output,
@@ -712,14 +749,20 @@ fn construction(output: &mut String, plan: &TypeGraph, id: Id) -> Result<(), Gen
 
   static {name} $[create]({input} value) {{
     final storage = intrlay.WriteStorage.allocate($[compute_byte_length](value));
-    {write}
+    {owned}
     return {name}._(storage, 0);
   }}
 
   static {name} $[create_in_place](typed.Uint8List bytes, {input} value) {{
-    final storage = intrlay.WriteStorage.forWrite(bytes, $[compute_byte_length](value), $[alignment]);
-    {write}
-    return {name}._(storage, 0);
+    final storage = intrlay.WriteStorage.{factory}({storage_args});
+    {borrowed}
+    return {name}._({view_storage}, 0);
+  }}
+
+  static core.int $[write_into](typed.Uint8List bytes, {input} value) {{
+    final storage = intrlay.WriteStorage.inPlace({storage_args});
+    {borrowed}
+    return {end};
   }}"
     )?;
     Ok(())
@@ -757,6 +800,28 @@ fn sequence_view(
                 exposure: plan.nodes[element].options.exposure,
                 tag: None,
             },
+        )?;
+    }
+    if let Some(target) = &api.get_into {
+        let mut position = format!(
+            "({position}) + index * {}",
+            plan.nodes[element].layout.size()
+        );
+        writeln!(
+            output,
+            "\n  void $[get_into](core.int index, {} result) {{",
+            plan.view_name(target.id)
+        )?;
+        if target.indirections > 0 {
+            writeln!(output, "    var position = {position};")?;
+            for _ in 0..target.indirections {
+                writeln!(output, "    position += this.$[storage].u32(position);")?;
+            }
+            position = "position".into();
+        }
+        writeln!(
+            output,
+            "    result.$[rebind](this.$[storage], {position});\n  }}"
         )?;
     }
     if let Some(mutation) = &api.setter {
@@ -844,29 +909,6 @@ fn property(
     Ok(())
 }
 
-/// Inline discriminant-aware getters need no separate cache initializer.
-pub(crate) fn cached_loader_name(
-    plan: &TypeGraph,
-    id: Id,
-    name: &str,
-    exposure: Exposure,
-    cache: &crate::plan::ViewCache,
-) -> Option<String> {
-    if cache.state.is_some() {
-        return None;
-    }
-    load::expression(plan, id, "position", exposure)
-        .is_none()
-        .then(|| {
-            plan.names.symbol(
-                &format!("load_{name}"),
-                crate::SymbolKind::Method,
-                Some(crate::Visibility::Private),
-                &[],
-            )
-        })
-}
-
 fn getter(
     output: &mut String,
     plan: &TypeGraph,
@@ -877,35 +919,8 @@ fn getter(
 ) -> Result<(), GenerateError> {
     let name = &api.name;
     writeln!(output)?;
-    let Some(config) = &api.cache else {
-        documentation::write(output, docs, "  ")?;
-        return read_method(output, plan, &format!("{ty} get {name}"), read);
-    };
-    let cache = &config.value;
-    if let Some(state) = &config.state {
-        writeln!(output, "  late {ty} {cache};\n  core.int {state} = -1;")?;
-        documentation::write(output, docs, "  ")?;
-        writeln!(
-            output,
-            "  {ty} get {name} {{\n    {}\n  }}",
-            load::cached_body(plan, read, Some(config)).replace('\n', "\n    ")
-        )?;
-        return Ok(());
-    }
-    if let Some(loader) = &api.loader {
-        writeln!(output, "  late final {ty} {cache} = {loader}();")?;
-        documentation::write(output, docs, "  ")?;
-        writeln!(output, "  {ty} get {name} => {cache};\n")?;
-        read_method(output, plan, &format!("{ty} {loader}()"), read)?;
-    } else {
-        let value = load::value(plan, read)
-            .ok_or_else(|| GenerateError("missing cached Dart load expression".into()))?
-            .replace('\n', "\n  ");
-        writeln!(output, "  late final {ty} {cache} = {value};")?;
-        documentation::write(output, docs, "  ")?;
-        writeln!(output, "  {ty} get {name} => {cache};")?;
-    }
-    Ok(())
+    documentation::write(output, docs, "  ")?;
+    read_method(output, plan, &format!("{ty} get {name}"), read)
 }
 
 fn read_method(

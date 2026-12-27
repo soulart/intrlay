@@ -32,8 +32,8 @@ void main() {
   if (arrays.present![2] != 16 || arrays.absent != null) throw StateError('optional arrays');
   three[1] = 20;
   if (arrays.three[1] != 20) throw StateError('fixed view mutation');
-  final cached = AlphaView.create(AlphaInput(values: intrlay.SequenceInput.from([1, 2])));
-  if (!identical(cached.values, cached.values)) throw StateError('cached collection view');
+  final collection = AlphaView.create(AlphaInput(values: intrlay.SequenceInput.from([1, 2])));
+  if (identical(collection.values, collection.values)) throw StateError('shared collection wrapper');
   numericCopies();
   const creationInput = storage.CreateOnlyInput(count: 7, label: 'created', fixed: intrlay.FixedArrayInput.from([2, 5]), optional: 11);
   final created = storage.CreateOnlyView.create(creationInput);
@@ -114,8 +114,13 @@ void numericCopies() {
   expectBytes(numeric.FixedBulkView.create(intrlay.FixedArrayInput.from(largeSource)).storage.bytes, largeExpected);
   final largeOwner = Uint8List(largeExpected.length + 16)..fillRange(0, largeExpected.length + 16, 0xa5);
   final largeActual = numeric.FixedBulkView.createInPlace(
-      Uint8List.sublistView(largeOwner, 8, largeOwner.length - 8), intrlay.FixedArrayInput.from(largeSource));
+      Uint8List.sublistView(largeOwner, 8), intrlay.FixedArrayInput.from(largeSource));
   expectBytes(largeActual.storage.bytes, largeExpected);
+  if (!identical(largeActual.storage, largeActual.storage.writer)) {
+    throw StateError('fixed view discarded its write storage');
+  }
+  largeActual.storage.bytes[0] ^= 0xff;
+  if (largeOwner[8] != (largeExpected[0] ^ 0xff)) throw StateError('fixed view lost the borrowed buffer');
   if (largeOwner.take(8).any((v) => v != 0xa5) || largeOwner.skip(largeOwner.length - 8).any((v) => v != 0xa5)) {
     throw StateError('bulk copy changed bytes outside the output');
   }

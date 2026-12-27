@@ -95,7 +95,7 @@ internal sealed partial class Emitter
         {
             case "String":
                 Line("int length = global::System.Text.Encoding.UTF8.GetByteCount(value);");
-                Line("int payloadOffset = cursor.Reserve(length, 1);");
+                Line("int payloadOffset = cursor.Reserve(buffer, length, 1, clearPayload: false);");
                 Reference("payloadOffset");
                 Line("global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset + 4), (uint)length);");
                 Line("global::System.Text.Encoding.UTF8.GetBytes(value, buffer.Slice(payloadOffset, length));");
@@ -144,7 +144,7 @@ internal sealed partial class Emitter
                 break;
             case "Boxed":
                 var boxed = Node(node.Value);
-                Line($"int payloadOffset = cursor.Reserve({boxed.Size}, {boxed.Alignment});");
+                ReservePayload(boxed, boxed.Size.ToString());
                 Reference("payloadOffset");
                 Line($"@{boxed.WriteName}(buffer, payloadOffset, value.Value, ref cursor);");
                 break;
@@ -192,6 +192,12 @@ internal sealed partial class Emitter
             : $"{Binding}.@{node.WriteName}({buffer}, {offset}, {value}, ref cursor);");
     }
 
+    private void ReservePayload(Node element, string size)
+    {
+        string clear = element.FullyWritten ? "false" : "true";
+        Line($"int payloadOffset = cursor.Reserve(buffer, {size}, {element.Alignment}, clearPayload: {clear});");
+    }
+
     private void Reference(string target) => Line($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset), checked((uint)({target} - offset)));");
 
     private void SourceCollectionCodec(Node node)
@@ -223,19 +229,22 @@ internal sealed partial class Emitter
             Line($"if (value.Length != {node.Argument}) throw new global::System.ArgumentException(\"fixed array length\", nameof(value));");
         if (node.Kind == "Sequence")
         {
-            Line($"int payloadOffset = cursor.Reserve(checked(value.Length * {element.Size}), {element.Alignment});");
+            Line("int length = value.Length;");
+            ReservePayload(element, $"checked(length * {element.Size})");
             Reference("payloadOffset");
-            Line("global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset + 4), (uint)value.Length);");
+            Line("global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset + 4), checked((uint)length));");
         }
         else Line("int payloadOffset = offset;");
         if (source)
         {
             Open("if (TSource.IsZeroed)");
-            Line($"buffer.Slice(payloadOffset, {(node.Kind == "Array" ? node.Size.ToString() : $"checked(value.Length * {element.Size})")}).Clear();");
+            Line($"buffer.Slice(payloadOffset, {(node.Kind == "Array" ? node.Size.ToString() : $"checked(length * {element.Size})")}).Clear();");
             Line("return;");
             Close();
         }
         Line($"global::System.ReadOnlySpan<{Input(node.Value)}> items = {(source ? "value.Span" : node.Kind == "Array" || spanInput ? "value" : "value.Span")};");
+        if (source && node.Kind == "Sequence")
+            Line("if (items.Length != length) throw new global::System.ArgumentException(\"sequence length\", nameof(value));");
         if (source && node.Kind == "Array")
             Line($"if (items.Length != {node.Argument}) throw new global::System.ArgumentException(\"fixed array length\", nameof(value));");
         if (element.NativeLayout)

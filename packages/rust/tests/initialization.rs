@@ -6,7 +6,7 @@ use intrlay::{
     EncodeError, Initialization, Intrlay, OwnedBuffer, SizeCursor, Writer, compute_layout, create,
     layout::Layout,
     schema::{Describe, Registry, Type},
-    write_into,
+    write_from, write_into,
 };
 
 #[derive(Intrlay)]
@@ -169,6 +169,36 @@ fn complete_headers_and_aligned_payloads_have_const_proofs() -> Result<(), Box<d
     check::<()>(&())?;
     check::<[u64; 0]>(&[])?;
     check::<Vec<[u64; 0]>>(&vec![[]; 3])?;
+    Ok(())
+}
+
+#[test]
+fn in_place_alignment_depends_on_the_payloads_written() -> Result<(), EncodeError> {
+    #[repr(align(8))]
+    struct Storage([u8; 64]);
+    let mut storage = Storage([0xa5; 64]);
+    let bytes = &mut storage.0;
+
+    // Reject an unaligned header before touching the destination.
+    assert_eq!(
+        write_into::<u32>(&1, &mut bytes[1..]),
+        Err(EncodeError::Misaligned { required: 4 })
+    );
+    assert_eq!(*bytes, [0xa5; 64]);
+
+    // At offset four the header fits, but only some payloads can be aligned.
+    let words = [1_u32, 2];
+    let layout = write_from::<Vec<u32>>(&words[..], &mut bytes[4..])?;
+    assert_eq!(layout.alignment(), 4);
+    let absent = write_into::<Option<Vec<u64>>>(&None, &mut bytes[4..])?;
+    assert_eq!(absent.alignment(), 4);
+    let present = Some(vec![1_u64, 2]);
+    assert_eq!(
+        write_into::<Option<Vec<u64>>>(&present, &mut bytes[4..]),
+        Err(EncodeError::Misaligned { required: 8 })
+    );
+    let aligned = write_into::<Option<Vec<u64>>>(&present, bytes)?;
+    assert_eq!(aligned.alignment(), 8);
     Ok(())
 }
 
@@ -477,21 +507,26 @@ fn changing_remote_payloads_cannot_publish_uninitialized_bytes() -> Result<(), B
         source.reads.set(0);
         let mut buffer = OwnedBuffer::new(layout)?;
         buffer.as_mut().fill(0xa5);
-        let reused = write_into::<ChangingAdapter>(&source, buffer.as_mut());
+        // Caller storage needs no measurement. The first getter result is the
+        // only one encoded, even if another call would produce a different size.
+        assert_eq!(
+            write_into::<ChangingAdapter>(&source, buffer.as_mut())?,
+            layout
+        );
+        assert_eq!(source.reads.get(), 1);
+        // SAFETY: The successful in-place write initialized the entire encoding.
+        let view = unsafe { ChangingAdapter::view_unchecked(buffer.as_ref(), 0) };
+        assert_eq!(view.text(), measured);
         match measured.len().cmp(&written.len()) {
             std::cmp::Ordering::Greater => {
                 assert!(matches!(fresh, Err(EncodeError::LayoutChanged { .. })));
-                assert!(matches!(reused, Err(EncodeError::LayoutChanged { .. })));
             }
             std::cmp::Ordering::Less => {
                 assert!(matches!(fresh, Err(EncodeError::BufferTooSmall { .. })));
-                assert!(matches!(reused, Err(EncodeError::BufferTooSmall { .. })));
             }
             std::cmp::Ordering::Equal => {
                 let fresh = fresh?;
-                assert_eq!(reused?, layout);
-                assert_eq!(fresh.as_ref(), buffer.as_ref());
-                // SAFETY: Both successful constructors established the encoding's validity.
+                // SAFETY: The owned constructor encoded the second getter result.
                 let view = unsafe { ChangingAdapter::view_unchecked(fresh.as_ref(), 0) };
                 assert_eq!(view.text(), written);
             }

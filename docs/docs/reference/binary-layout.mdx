@@ -62,10 +62,9 @@ source storage; ordinary field-wise construction initializes unused wire bytes.
 
 ## Layout is established during construction
 
-Measurement determines space for the whole value before writing. Strings,
-sequence lengths, and relative references remain fixed while views access that
-encoding. Scalars and complete fixed values can be replaced in their existing
-space; see [Mutation](../concepts/mutation.mdx).
+Strings, sequence lengths, and relative references remain fixed while views
+access an encoding. Scalars and complete fixed values can be replaced in their
+existing space. See [Mutation](../concepts/mutation.mdx).
 
 ## Compatibility
 

@@ -2,7 +2,7 @@
 
 use intrlay_schema::{Exposure, Scalar};
 
-use crate::plan::{Id, Kind, TypeGraph, ViewCache};
+use crate::plan::{Id, Kind, TypeGraph};
 
 pub(super) struct Read<'a> {
     pub id: Id,
@@ -13,13 +13,7 @@ pub(super) struct Read<'a> {
 
 /// Unit values and empty numeric regions do not consult the collection index.
 pub(super) fn index_parameter(plan: &TypeGraph, id: Id, exposure: Exposure) -> &'static str {
-    let read = Read {
-        id,
-        exposure,
-        offset: "$[argument:index]",
-        tag: None,
-    };
-    if body(plan, &read).contains("$[argument:index]") {
+    if plan.read_uses_offset(id, exposure) {
         "index"
     } else {
         "_index"
@@ -37,14 +31,8 @@ pub(super) fn value(plan: &TypeGraph, read: &Read<'_>) -> Option<String> {
 }
 
 pub(super) fn body(plan: &TypeGraph, read: &Read<'_>) -> String {
-    cached_body(plan, read, None)
-}
-
-pub(super) fn cached_body(plan: &TypeGraph, read: &Read<'_>, cache: Option<&ViewCache>) -> String {
-    if cache.is_none()
-        && let Some(value) = value(plan, read)
-    {
-        return finish(&value, cache, read.id);
+    if let Some(value) = value(plan, read) {
+        return format!("return {value};");
     }
     let mut lines = Vec::new();
     if let Some((tag, offset)) = read.tag {
@@ -53,38 +41,20 @@ pub(super) fn cached_body(plan: &TypeGraph, read: &Read<'_>, cache: Option<&View
         ));
     }
     let wrappers = usize::from(read.tag.is_some() && plan.nullable_value(read.id));
-    if let Some(value) = expression(plan, read.id, read.offset, read.exposure) {
-        lines.push(finish(&wrapped(&value, wrappers), cache, read.id));
-    } else {
-        lines.push(format!("var position = {};", read.offset));
-        follow(plan, read.id, read.exposure, wrappers, cache, &mut lines);
-    }
+    lines.push(format!("var position = {};", read.offset));
+    follow(plan, read.id, read.exposure, wrappers, &mut lines);
     lines.join("\n")
 }
 
-fn follow(
-    plan: &TypeGraph,
-    id: Id,
-    exposure: Exposure,
-    wrappers: usize,
-    cache: Option<&ViewCache>,
-    lines: &mut Vec<String>,
-) {
+fn follow(plan: &TypeGraph, id: Id, exposure: Exposure, wrappers: usize, lines: &mut Vec<String>) {
     if let Some(value) = expression(plan, id, "position", exposure) {
-        lines.push(finish(&wrapped(&value, wrappers), cache, id));
+        lines.push(format!("return {};", wrapped(&value, wrappers)));
         return;
     }
     if !matches!(exposure, Exposure::TypedArray(_))
         && let Some(field) = plan.folded_field(id)
     {
-        follow(
-            plan,
-            field.ty,
-            field.options.exposure,
-            wrappers,
-            cache,
-            lines,
-        );
+        follow(plan, field.ty, field.options.exposure, wrappers, lines);
         return;
     }
     if let Exposure::TypedArray(scalar) = exposure {
@@ -96,11 +66,8 @@ fn follow(
             "final length = this.$[storage].u32(position + 4) * {};",
             plan.nodes[element].layout.size() / scalar.layout().size()
         ));
-        lines.push(finish(
-            &wrapped(&numeric(scalar, "payloadOffset", "length"), wrappers),
-            cache,
-            id,
-        ));
+        let value = numeric(scalar, "payloadOffset", "length");
+        lines.push(format!("return {};", wrapped(&value, wrappers)));
         return;
     }
     match plan.nodes[id].kind {
@@ -111,14 +78,13 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers,
-                cache,
                 lines,
             );
         }
         Kind::Optional { value, offset } => {
-            let absent = finish(&wrapped("null", wrappers), cache, id).replace('\n', "\n  ");
+            let absent = wrapped("null", wrappers);
             lines.push(format!(
-                "if (this.$[storage].bytes[position] == 0) {{\n  {absent}\n}}"
+                "if (this.$[storage].bytes[position] == 0) return {absent};"
             ));
             lines.push(format!("position += {offset};"));
             follow(
@@ -126,7 +92,6 @@ fn follow(
                 value,
                 plan.nodes[value].options.exposure,
                 wrappers + usize::from(plan.nullable_value(value)),
-                cache,
                 lines,
             );
         }
@@ -134,25 +99,7 @@ fn follow(
     }
 }
 
-fn finish(value: &str, cache: Option<&ViewCache>, key: usize) -> String {
-    if let Some(cache) = cache
-        && let Some(state) = &cache.state
-    {
-        let field = &cache.value;
-        format!(
-            "if ({state} == {key}) return {field};\n{field} = {value};\n{state} = {key};\nreturn {field};"
-        )
-    } else {
-        format!("return {value};")
-    }
-}
-
-pub(super) fn expression(
-    plan: &TypeGraph,
-    id: Id,
-    offset: &str,
-    exposure: Exposure,
-) -> Option<String> {
+fn expression(plan: &TypeGraph, id: Id, offset: &str, exposure: Exposure) -> Option<String> {
     if !matches!(exposure, Exposure::TypedArray(_))
         && let Some(field) = plan.folded_field(id)
     {
