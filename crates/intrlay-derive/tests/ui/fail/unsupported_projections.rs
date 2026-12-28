@@ -14,19 +14,19 @@ struct CSharpProjection(f32);
 
 #[derive(Intrlay)]
 struct TypeScriptIndexed {
-    #[intrlay(typescript(project = "indexed"))]
+    #[intrlay(typescript(project = "flatten"))]
     items: Vec<f32>,
 }
 
 #[derive(Intrlay)]
 struct PythonIndexed {
-    #[intrlay(python(project = "indexed"))]
+    #[intrlay(python(project = "flatten"))]
     items: Vec<f32>,
 }
 
 #[derive(Intrlay)]
 struct DartIndexed {
-    #[intrlay(dart(project = "indexed"))]
+    #[intrlay(dart(project = "flatten"))]
     items: Vec<f32>,
 }
 

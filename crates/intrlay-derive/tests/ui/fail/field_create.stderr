@@ -1,5 +1,5 @@
-error: create is not supported at this annotation location
- --> tests/ui/fail/field_create.rs:2:26
+error: generate.create is only supported on a type
+ --> tests/ui/fail/field_create.rs:2:35
   |
-2 | struct Value { #[intrlay(create=false)] value: u32 }
-  |                          ^^^^^^
+2 | struct Value { #[intrlay(generate(create = false))] value: u32 }
+  |                                   ^^^^^^^^^^^^^^

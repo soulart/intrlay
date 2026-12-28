@@ -1,3 +1,3 @@
 #[derive(wire::Intrlay)]
-struct Value { #[intrlay(create=false)] value: u32 }
+struct Value { #[intrlay(generate(create = false))] value: u32 }
 fn main() {}

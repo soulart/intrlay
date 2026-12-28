@@ -51,7 +51,7 @@ struct Message {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct NoFactory {
     value: Option<u32>,
 }

@@ -1,20 +1,19 @@
 #[derive(wire::Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct Child { value: u32 }
 
 #[derive(wire::Intrlay)]
 struct Parent {
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     child: Child,
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     scalar: u32,
 }
 
 #[derive(wire::Intrlay)]
-#[intrlay(view(generate_setters = false))]
+#[intrlay(view(generate(setters = false)))]
 struct Configured {
-    #[intrlay(view(elements(generate_getters = false)),
-        typescript(view(elements(generate_getters = true))))]
+    #[intrlay(view(elements(generate(getters = false))), typescript(view(elements(generate(getters = true)))))]
     children: Vec<Child>,
 }
 

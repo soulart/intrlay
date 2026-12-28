@@ -120,11 +120,6 @@ pub enum Exposure {
     Flatten,
     /// One numeric view over the complete representation, including padding.
     TypedArray(Scalar),
-    /// Record collection field access alongside ordinary element views.
-    Indexed,
-    /// Request field access only; a shared collection view retains element access
-    /// if another reachable use needs it.
-    IndexedOnly,
 }
 
 /// Which APIs to emit, independently of storage mutability or access permissions.
@@ -160,7 +155,7 @@ pub struct ViewOptions {
     pub generate_getters: Option<bool>,
     /// Request setters and mutation helpers.
     pub generate_setters: Option<bool>,
-    /// Request view rebinding and collection getters that reuse an element view.
+    /// Request view rebinding and getters that reuse a destination view.
     pub generate_rebind: Option<bool>,
     /// Request direct numeric component accessors.
     pub generate_component_accessors: Option<bool>,
@@ -168,6 +163,10 @@ pub struct ViewOptions {
     pub generate_byte_range_accessors: Option<bool>,
     /// Request ordinary value accessors in addition to any direct helpers.
     pub generate_value_accessors: Option<bool>,
+    /// Emit per-field indexed operations on this collection, defaulting to false.
+    pub indexed_fields: Option<bool>,
+    /// Emit the whole-element getter and its reuse companion, defaulting to true.
+    pub element_getter: Option<bool>,
     /// More specific defaults for a collection's elements. Option and Box do
     /// not consume this scope; each array or sequence consumes one level.
     pub elements: Option<Box<Self>>,
@@ -188,6 +187,8 @@ impl ViewOptions {
         self.generate_value_accessors = other
             .generate_value_accessors
             .or(self.generate_value_accessors);
+        self.indexed_fields = other.indexed_fields.or(self.indexed_fields);
+        self.element_getter = other.element_getter.or(self.element_getter);
         if let Some(elements) = &other.elements {
             self.elements
                 .get_or_insert_default()
@@ -199,6 +200,10 @@ impl ViewOptions {
     #[must_use]
     pub fn for_elements(&self) -> Self {
         let mut result = self.clone();
+        // Each collection owns its element access. Only explicit nested settings
+        // apply to the next collection, even through optional or boxed values.
+        result.indexed_fields = None;
+        result.element_getter = None;
         if let Some(elements) = result.elements.take() {
             result.override_with(&elements);
         }

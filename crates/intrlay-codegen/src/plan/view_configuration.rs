@@ -59,14 +59,7 @@ impl ViewUses {
 
 impl TypeGraph {
     pub(super) fn configure_views(&self) -> Self {
-        if self.backend.language.has_value_types()
-            || !self.nodes.iter().any(|node| {
-                node.options.view != ViewOptions::default()
-                    || node
-                        .fields()
-                        .any(|(field, _)| field.options.view != ViewOptions::default())
-            })
-        {
+        if self.backend.language.has_value_types() {
             return self.clone();
         }
 
@@ -100,17 +93,28 @@ impl TypeGraph {
             // Recursive records revisit a finite set of explicit option values.
             // Element scopes are consumed only when crossing a collection.
             let mut node = self.nodes[id].clone();
-            apply(&mut node.options, &configuration);
+            // Field helpers are defaults for a returned collection. A more
+            // specific child view can enable or omit each family independently.
             hints.apply(&mut node.options);
+            apply(&mut node.options, &configuration);
             if let ViewAccess::Flatten(parent)
             | ViewAccess::Indexed(parent)
             | ViewAccess::Leaf(parent) = access
             {
                 inherit_inline(&mut node.options, parent);
             }
+            let mut children = node.options.view.clone();
+            children.override_with(&configuration);
             for field in node.fields_mut() {
                 let mut options = configuration.clone();
                 options.override_with(&field.declared_accessors);
+                // A direct rebind setting selects the parent's reusable getter.
+                // The returned view has its own independently inherited policy.
+                options.generate_rebind = field
+                    .declared_accessors
+                    .generate_rebind
+                    .or(field.options.view.generate_rebind)
+                    .or(children.generate_rebind);
                 apply(&mut field.options, &options);
             }
             let owner = node.options.clone();
@@ -118,24 +122,25 @@ impl TypeGraph {
                 if matches!(access, ViewAccess::Leaf(_)) {
                     field.options.requests = Some(Vec::new());
                 } else {
+                    let mut child = children.clone();
+                    child.override_with(&field.options.view);
                     field
                         .options
-                        .capture_requests(Some(&owner), context, exposure);
+                        .capture_requests(Some(&owner), context, &child);
                 }
             }
-            node.options.capture_requests(None, context, exposure);
+            node.options.capture_requests(None, context, &configuration);
 
             // Resolve each use and its outgoing edges before sharing requests.
             // Projection affects navigation, not the canonical representation.
             node.options.exposure = exposure;
-            let mut children = self.nodes[id].options.view.clone();
-            children.override_with(&configuration);
             self.enqueue_views(&mut node, &children, access, &mut uses);
             node.options.exposure = self.nodes[id].options.exposure;
 
             // Discovery evaluates one use in isolation. Before sharing it, keep
             // fields used by containing APIs separate from this type's own API.
-            if !matches!(access, ViewAccess::Export | ViewAccess::Value) {
+            let returns_view = access == ViewAccess::Value && self.folded_node(&node).is_none();
+            if access != ViewAccess::Export && !returns_view {
                 node.options.mark_projected_requests();
                 for field in node.fields_mut() {
                     field.options.mark_projected_requests();
@@ -154,11 +159,26 @@ impl TypeGraph {
 
         let mut result = self.clone();
         for (node, requested) in result.nodes.iter_mut().zip(requested) {
-            if let Some(configured) = requested {
+            if let Some(mut configured) = requested {
+                // Collection requests carry each use's helpers. Keep the declaration
+                // as the baseline for naming and specializing individual fields.
+                if matches!(node.kind, Kind::Sequence(_) | Kind::Array { .. }) {
+                    configured.options.component_accessors = node.options.component_accessors;
+                    configured.options.byte_range_accessors = node.options.byte_range_accessors;
+                    configured.options.value_accessors = node.options.value_accessors;
+                }
                 *node = configured;
             }
         }
         result
+    }
+
+    fn collection_hints(&self, id: Id, hints: &Options) -> AccessorHints {
+        if self.is_field_collection(id) {
+            AccessorHints::new(hints)
+        } else {
+            AccessorHints::default()
+        }
     }
 
     fn enqueue_views(
@@ -184,7 +204,7 @@ impl TypeGraph {
                     ty: field.ty,
                     exposure: field.options.exposure,
                     configuration,
-                    hints: self.collection_hints(field.ty, &hints).unwrap_or_default(),
+                    hints: self.collection_hints(field.ty, &hints),
                     access: ViewAccess::Value,
                 });
                 field.options.set_child_context(child);
@@ -199,7 +219,7 @@ impl TypeGraph {
                         ty: value,
                         exposure: self.nodes[value].options.exposure,
                         configuration: children.clone(),
-                        hints: AccessorHints::default(),
+                        hints: self.collection_hints(value, &node.options),
                         access: ViewAccess::Value,
                     });
                     node.options.set_child_context(child);
@@ -229,13 +249,7 @@ impl TypeGraph {
         let configuration = children.for_elements();
         let parent = AccessorRequest::new(&node.options);
         let (exposure, access) = if matches!(access, ViewAccess::Flatten(_)) {
-            if flatten::expands(
-                self,
-                element,
-                options.exposure,
-                options.explicit_exposure,
-                true,
-            ) {
+            if flatten::expands(self, element, options, true) {
                 (Exposure::Flatten, ViewAccess::Flatten(parent))
             } else {
                 let mut leaf = options.clone();
@@ -254,15 +268,17 @@ impl TypeGraph {
                     },
                 )
             }
-        } else if CollectionAccessors::new(self, node, element).getter {
-            // Element views expose their own API. Indexed access adds no new
-            // child navigation when the same use already returns those views.
+        } else if !matches!(options.exposure, Exposure::TypedArray(_))
+            && CollectionAccessors::new(self, node, element).getter
+        {
+            // A returned record view already visits its fields. Numeric lanes
+            // bypass that view, so their indexed helpers still need a traversal.
             (options.exposure, ViewAccess::Value)
         } else if (parent.getters || parent.setters)
-            && matches!(
-                node.options.exposure,
-                Exposure::Indexed | Exposure::IndexedOnly
-            )
+            && node
+                .options
+                .view_requests()
+                .any(AccessorRequest::indexed_fields)
         {
             (options.exposure, ViewAccess::Indexed(parent))
         } else {
@@ -291,13 +307,7 @@ impl TypeGraph {
             let accessor = Accessor::field(self, node, field, variant);
             let generation = super::field_generation(node, field);
             let flattened = (generation.getters || generation.setters)
-                && flatten::expands(
-                    self,
-                    field.ty,
-                    field.options.exposure,
-                    field.options.explicit_exposure,
-                    inherited_flatten,
-                );
+                && flatten::expands(self, field.ty, &field.options, inherited_flatten);
             if flattened
                 || (accessor.getter && !matches!(field.options.exposure, Exposure::TypedArray(_)))
             {
@@ -316,7 +326,7 @@ impl TypeGraph {
                     hints: if flattened {
                         AccessorHints::default()
                     } else {
-                        self.collection_hints(field.ty, &hints).unwrap_or_default()
+                        self.collection_hints(field.ty, &hints)
                     },
                     access: if flattened {
                         ViewAccess::Flatten(

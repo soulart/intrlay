@@ -19,17 +19,17 @@ error: project is a common option; place it outside the language scope
 error: project is a common option; place it outside the language scope
   --> tests/ui/fail/unsupported_projections.rs:17:26
    |
-17 |     #[intrlay(typescript(project = "indexed"))]
+17 |     #[intrlay(typescript(project = "flatten"))]
    |                          ^^^^^^^
 
 error: project is a common option; place it outside the language scope
   --> tests/ui/fail/unsupported_projections.rs:23:22
    |
-23 |     #[intrlay(python(project = "indexed"))]
+23 |     #[intrlay(python(project = "flatten"))]
    |                      ^^^^^^^
 
 error: project is a common option; place it outside the language scope
   --> tests/ui/fail/unsupported_projections.rs:29:20
    |
-29 |     #[intrlay(dart(project = "indexed"))]
+29 |     #[intrlay(dart(project = "flatten"))]
    |                    ^^^^^^^

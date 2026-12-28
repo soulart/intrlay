@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 use intrlay_schema::{Exposure, Scalar};
 
-use super::{Field, Id, Kind, Node, TypeGraph};
+use super::{AccessorRequest, Field, Id, Kind, Node, TypeGraph};
 use crate::documentation::{indexed, indexed_component, with_note};
 
 /// Descriptions shared by several flattened accessors, in source order.
@@ -74,10 +74,11 @@ impl TypeGraph {
             .iter()
             .filter_map(|&id| {
                 let node = &self.nodes[id];
-                if !matches!(
-                    node.options.exposure,
-                    Exposure::Indexed | Exposure::IndexedOnly
-                ) {
+                if !node
+                    .options
+                    .view_requests()
+                    .any(AccessorRequest::indexed_fields)
+                {
                     return None;
                 }
                 let (Kind::Array { element, .. } | Kind::Sequence(element)) = node.kind else {

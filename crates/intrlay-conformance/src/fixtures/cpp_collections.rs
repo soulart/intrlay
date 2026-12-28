@@ -26,7 +26,7 @@ struct Padded {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct BorrowOnly {
     values: [u32; 2],
 }

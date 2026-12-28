@@ -14,10 +14,12 @@ struct INTRLAY() RenamedField {
 enum class INTRLAY() CppChoice : std::uint32_t {
     Original INTRLAY(name="Common", typescript.name="Specific") = 4
 };
-struct INTRLAY(view.generate_setters = false) ConfiguredViews {
-    INTRLAY(view.generate_setters = true,
-            view.elements.generate_setters = false,
-            typescript.view.elements.generate_byte_range_accessors = true)
+struct INTRLAY(view.generate.setters = false) ConfiguredViews {
+    INTRLAY(view.generate.setters = true,
+            view.indexed_fields = true, view.element_getter = false,
+            python.view.element_getter = true,
+            view.elements.generate.setters = false,
+            typescript.view.elements.accessors.byte_range = true)
     std::vector<RenamedField> items;
 };
 }

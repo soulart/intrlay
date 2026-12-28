@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{documentation, input_type, load, mutation, optional_type, output_type, read_method};
 use crate::{
     GenerateError,
-    api::IndexedAccessors,
+    api::{IndexedAccessors, RebindSource},
     plan::{Id, Node, TypeGraph},
 };
 
@@ -32,11 +32,7 @@ pub(super) fn fields(
     }
     if plan.folded_field(element).is_none() {
         for (field, variant) in child.fields() {
-            let offset = format!(
-                "({position}) + index * {} + {}",
-                plan.nodes[element].layout.size(),
-                field.offset
-            );
+            let offset = format!("{element_offset} + {}", field.offset);
             let tag = variant.map(|variant| (variant.tag, element_offset.as_str()));
             let api = IndexedAccessors::new(plan, node, child, field, variant);
             super::field_helpers::emit(output, plan, &api.helpers, field, &offset, tag, true)?;
@@ -77,20 +73,20 @@ pub(super) fn fields(
                     "  void {}(core.int index, {} value) {{\n    {}\n  }}",
                     setter.name,
                     input_type(plan, mutation.value),
-                    format_args!(
-                        "{}{}",
-                        indexed_guard(tag, ""),
-                        mutation::body(plan, mutation, &offset)
-                    )
+                    mutation::body(plan, mutation, &offset, tag)
+                )?;
+            }
+            if let Some(getter) = &api.get_into {
+                super::field_helpers::get_into(
+                    output,
+                    plan,
+                    getter,
+                    &offset,
+                    tag,
+                    RebindSource::Indexed(field),
                 )?;
             }
         }
     }
     Ok(())
-}
-
-fn indexed_guard(tag: Option<(u32, &str)>, value: &str) -> String {
-    tag.map_or_else(String::new, |(tag, offset)| {
-        format!("if (this.$[storage].u32({offset}) != {tag}) return{value};\n")
-    })
 }

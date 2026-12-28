@@ -116,7 +116,7 @@ use a `Some<T>` presence wrapper. That distinction preserves `None`, `Some(None)
 and `Some(value)`.
 
 Record collections expose element views through `get(index)`. Mark the collection
-field with `project = "indexed"` to add field helpers. For example, after adding
+field with `view(indexed_fields = true)` to add field helpers. For example, after adding
 that annotation to `Drawing.points`, a loop can avoid creating an element wrapper:
 
 ```typescript
@@ -143,8 +143,7 @@ the lower-level representation.
 
 ## Generated API size
 
-`generate_getters`, `generate_setters`, `generate_rebind`, and `create` can omit unused code. These
-are generation controls, not a readonly storage system. Returned TypedArrays
+`generate(...)` and `accessors(...)` can omit unused code. Returned TypedArrays
 retain their usual operations. See [Schema annotations](../reference/annotations.mdx)
 for scope, projection, and indexed-access rules.
 

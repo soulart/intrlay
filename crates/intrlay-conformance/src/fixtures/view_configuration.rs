@@ -34,9 +34,9 @@ enum Choice {
 }
 
 #[derive(Intrlay)]
-#[intrlay(view(generate_setters = false))]
+#[intrlay(view(generate(setters = false)))]
 struct ReadFrame {
-    #[intrlay(with = math::Vec3, generate_setters = false)]
+    #[intrlay(with = math::Vec3, generate(setters = false))]
     position: glam::Vec3,
     optional: Option<Box<Point>>,
     points: Vec<Point>,
@@ -47,31 +47,27 @@ struct ReadFrame {
 
 #[derive(Intrlay)]
 struct WriteFrame {
-    #[intrlay(with = math::Vec3, view(generate_setters = true))]
+    #[intrlay(with = math::Vec3, view(generate(setters = true)))]
     position: glam::Vec3,
-    #[intrlay(view(generate_setters = true))]
+    #[intrlay(view(generate(setters = true)))]
     point: Point,
 }
 
 #[derive(Intrlay)]
 struct Ranges {
-    #[intrlay(with = math::Vec3, view(
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true,
-        generate_setters = false,
-    ))]
+    #[intrlay(with = math::Vec3, view(accessors(value = false, byte_range = true), generate(setters = false)))]
     position: glam::Vec3,
 }
 
 #[derive(Intrlay)]
-#[intrlay(view(generate_setters = false))]
+#[intrlay(view(generate(setters = false)))]
 struct ElementPolicy {
-    #[intrlay(view(generate_setters = true, elements(generate_setters = false)))]
+    #[intrlay(view(generate(setters = true), elements(generate(setters = false))))]
     points: Vec<Point>,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct Disabled {
     value: u32,
 }
@@ -79,8 +75,8 @@ struct Disabled {
 #[derive(Intrlay)]
 struct Enabled {
     #[intrlay(
-        generate_getters = true,
-        view(generate_getters = true, generate_setters = true)
+        generate(getters = true),
+        view(generate(getters = true, setters = true))
     )]
     child: Disabled,
 }
@@ -88,23 +84,23 @@ struct Enabled {
 #[derive(Intrlay)]
 struct Container {
     child: Disabled,
-    #[intrlay(generate_getters = false, generate_setters = false)]
+    #[intrlay(generate(getters = false, setters = false))]
     hidden: u32,
 }
 
 #[derive(Intrlay)]
 struct EnabledNested {
-    #[intrlay(view(generate_getters = true, generate_setters = true))]
+    #[intrlay(view(generate(getters = true, setters = true)))]
     container: Option<Box<Container>>,
 }
 
 #[derive(Intrlay)]
-#[intrlay(view(generate_setters = false))]
+#[intrlay(view(generate(setters = false)))]
 struct LanguagePolicy {
     #[intrlay(
-        view(generate_byte_range_accessors = true),
-        typescript(view(generate_setters = true)),
-        python(view(generate_byte_range_accessors = false))
+        view(accessors(byte_range = true)),
+        typescript(view(generate(setters = true))),
+        python(view(accessors(byte_range = false)))
     )]
     child: Point,
 }
@@ -116,25 +112,22 @@ struct Lanes {
 
 #[derive(Intrlay)]
 struct Projections {
-    #[intrlay(
-        project = "indexed_only",
-        view(
-            generate_value_accessors = false,
-            generate_component_accessors = true,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
-    )]
+    #[intrlay(view(
+        indexed_fields = true,
+        element_getter = false,
+        accessors(value = false, components = true, byte_range = true),
+        generate(setters = false)
+    ))]
     rows: Vec<Lanes>,
-    #[intrlay(project = "flatten", view(generate_setters = false))]
+    #[intrlay(project = "flatten", view(generate(setters = false)))]
     flat: Point,
-    #[intrlay(project = "f32", view(generate_setters = false))]
+    #[intrlay(project = "f32", view(generate(setters = false)))]
     numeric: Vec<[f32; 2]>,
 }
 
 #[derive(Intrlay)]
 struct HiddenFrame {
-    #[intrlay(generate_getters = false, generate_setters = false)]
+    #[intrlay(generate(getters = false, setters = false))]
     point: Point,
 }
 

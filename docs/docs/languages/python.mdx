@@ -109,12 +109,12 @@ loop is cheaper.
 Numeric sequences, fixed arrays, and explicit numeric projections expose
 memoryviews.
 Record collections offer indexed field helpers when the collection field has
-`project = "indexed"` or `"indexed_only"`, avoiding an element view for every
+`view(indexed_fields = true)`, avoiding an element view for every
 access. Those helpers require indices within the logical
 collection bounds; ordinary Python collection access retains its own bounds
 behavior.
 
-With `project = "indexed"` on `Drawing.points`:
+For example, a drawing with indexed point fields supports this loop.
 
 ```python
 points = drawing.points

@@ -17,6 +17,7 @@ import '../../target/view-configuration/omitted.dart' as omitted;
 import '../../target/view-configuration/inherited.dart' as inherited;
 import '../../target/view-configuration/correlated.dart' as correlated;
 import '../../target/view-configuration/correlated_enabled.dart' as correlatedEnabled;
+import '../../target/view-configuration/collection_policy.dart' as collection_policy;
 import '../../target/view-configuration/navigation.dart' as navigation;
 import '../../target/view-configuration/inactive.dart' as inactive;
 import '../../target/view-configuration/helper_requests.dart' as helperRequests;
@@ -42,7 +43,80 @@ void absent(void Function() action) {
   throw StateError('unrequested member was emitted');
 }
 
+void checkCollectionPolicy() {
+  const pair = [
+    collection_policy.PointInput(x: 1, y: 2),
+    collection_policy.PointInput(x: 3, y: 4),
+  ];
+  const points = intrlay.SequenceInput.from(pair);
+  const fixed = intrlay.FixedArrayInput.from(pair);
+  final selected = collection_policy.CollectionPolicyView.create(collection_policy.CollectionPolicyInput(
+    numeric: intrlay.SequenceInput.from([Float32List.fromList([5, 6])]),
+    ranges: points, values: points, fixed: fixed,
+  ));
+  final numericSequence = collection_policy.IntrlaySequenceOfNumericPointView.create(
+    const intrlay.SequenceInput.from([]),
+  );
+  selected.getNumericInto(numericSequence);
+  final Float32List numericPoint = numericSequence[0];
+  selected.numeric.setX(0, 7);
+  check(numericPoint[0] == 7 && selected.numeric.getY(0) == 6);
+  final ranges = selected.ranges!;
+  final bounded = selected.fixed!;
+  check(ranges.getXByteLength(1) == 4 && bounded.getXByteLength(1) == 4);
+  check(selected.storage.data.getFloat32(ranges.getXByteOffset(1), Endian.little) == 3);
+  check(selected.storage.data.getFloat32(bounded.getXByteOffset(1), Endian.little) == 3);
+  for (final dynamic range in [ranges, bounded]) {
+    absent(() => range[0]);
+    absent(() => range.getInto);
+    absent(() => range.getX);
+    absent(() => range.setX);
+  }
+  final exportedList = collection_policy.PointListView.create(points);
+  absent(() => (exportedList as dynamic).dataByteOffset);
+  check(exportedList.data.runtimeType == selected.values.runtimeType);
+  final standalone = collection_policy.IntrlaySequenceOfPointView.create(points);
+  final destination = standalone[0];
+  selected.values!.getInto(1, destination);
+  destination.y = 8;
+  check(selected.values!.getY(1) == 8 && standalone.getY(1) == 4);
+  absent(() => (selected.values as dynamic).getXByteOffset);
+
+  final wrapped = collection_policy.WrappedCollectionsView.create(const collection_policy.WrappedCollectionsInput(
+    optional: points, boxed: points, inherited: points, omitted: points, points: points, fixed: fixed,
+  ));
+  final reused = wrapped.boxed;
+  check(wrapped.getOptionalInto(reused));
+  check(reused.getXByteOffset(1) == wrapped.optional!.getXByteOffset(1));
+  wrapped.getInheritedInto(reused);
+  check(reused.getXByteOffset(1) == wrapped.inherited.getXByteOffset(1));
+  for (final range in [wrapped.optional!, wrapped.boxed, wrapped.inherited]) {
+    check(wrapped.storage.data.getFloat32(range.getXByteOffset(1), Endian.little) == 3);
+    absent(() => (range as dynamic)[0]);
+  }
+  absent(() => (wrapped as dynamic).omitted);
+  absent(() => (wrapped as dynamic).getOmittedInto);
+
+  final bytes = Uint8List(collection_policy.IntrlaySequenceOfPointViewByteRanges.computeByteLength(points));
+  check(collection_policy.IntrlaySequenceOfPointViewByteRanges.writeInto(bytes, points) == bytes.length);
+  final borrowed = collection_policy.IntrlaySequenceOfPointViewByteRanges.createInPlace(bytes, points);
+  check(borrowed.storage.data.getFloat32(borrowed.getYByteOffset(1), Endian.little) == 4);
+  check(collection_policy.IntrlaySequenceOfPointViewByteRanges.create(points)[1].x == 3);
+  check(collection_policy.IntrlayArray2OfPointViewByteRanges.create(fixed)[1].x == 3);
+
+  final flatRow = collection_policy.FlatRowView.create(const collection_policy.FlatRowInput(points: fixed));
+  final flatGrid = collection_policy.FlatGridView.create(const collection_policy.FlatGridInput(
+    rows: intrlay.FixedArrayInput.from([fixed]),
+  ));
+  for (final row in [flatRow.points, flatGrid.rows[0]]) {
+    check(row.getX(1) == 3);
+    absent(() => (row as dynamic)[0]);
+    absent(() => (row as dynamic).getXByteOffset);
+  }
+}
+
 void main() {
+  checkCollectionPolicy();
   final policy = reuse.ReusePolicyView.create(const reuse.ReusePolicyInput(
     points: intrlay.SequenceInput.from([reuse.PointInput(x: 1, y: 2)]),
     fixed: intrlay.FixedArrayInput.from([
@@ -52,6 +126,7 @@ void main() {
     pinned: intrlay.SequenceInput.from([reuse.PinnedInput(rebind: 7)]),
   ));
   absent(() => (policy as dynamic).rebind);
+  absent(() => (policy as dynamic).getFixedInto);
   absent(() => (policy.points as dynamic).rebind);
   absent(() => (policy.points as dynamic).getInto);
   absent(() => (policy.pinned as dynamic).getInto);
@@ -60,6 +135,37 @@ void main() {
   check(reused.x == 1);
   policy.fixed.getInto(1, reused);
   check(reused.x == 5);
+
+  final collections = reuse.CollectionsView.create(const reuse.CollectionsInput(
+    slots: intrlay.FixedArrayInput.from([
+      reuse.EntryInput(value: 1),
+      reuse.EntryInput(value: 2),
+    ]),
+    groups: [intrlay.SequenceInput.from([reuse.EntryInput(value: 3)])],
+  ));
+  check(collections.slots.length == 2);
+  absent(() => (collections.slots as dynamic)[0]);
+  absent(() => (collections.slots as dynamic).getValue);
+  collections.slots[0] = const reuse.EntryInput(value: 4);
+  check(collections.storage.u32(0) == 4);
+  final group = collections.groups[0];
+  absent(() => (group as dynamic)[0]);
+  absent(() => (group as dynamic).getInto);
+  check(group.getValue(0) == 3);
+  group.setValue(0, 5);
+  check(group.getValue(0) == 5);
+
+  final nestedReuse = reuse.NestedView.create(const reuse.NestedInput(
+    pinned: reuse.PointInput(x: 7, y: 8),
+    optional: [null, reuse.PointInput(x: 9, y: 10)],
+    choices: [reuse.ChoiceEmptyInput(), reuse.ChoicePointInput(point: reuse.PointInput(x: 11, y: 12))],
+  ));
+  absent(() => (nestedReuse as dynamic).getPinnedInto);
+  check(nestedReuse.optional.getInto(1, reused));
+  check(!nestedReuse.optional.getInto(0, reused) && reused.x == 9);
+  absent(() => (nestedReuse.choices as dynamic)[0]);
+  check(nestedReuse.choices.getPointPointInto(1, reused));
+  check(!nestedReuse.choices.getPointPointInto(0, reused) && reused.x == 11);
 
   final sample = read.ReadFrameView(Uint8List.fromList(sampleBytes));
   final points = <dynamic>[
@@ -73,6 +179,17 @@ void main() {
   }
   absent(() { (sample as dynamic).setPosition(read.Vec3Input(x: 1, y: 2, z: 3)); });
   absent(() { (sample.points as dynamic)[0] = read.PointInput(x: 1, y: 2); });
+  final destination = sample.points[0];
+  check(sample.getOptionalInto(destination) && destination.x == 4);
+  check(sample.choice.getPointPointInto(destination) && destination.x == 12);
+  final branch = sample.branch;
+  branch.getPositionInto(destination);
+  check(destination.x == 14);
+  check(branch.getNextInto(branch));
+  check(!branch.getNextInto(branch) && branch.position.x == 16);
+  final sequence = read.ReadFrameView(Uint8List.fromList(sampleBytes)).points;
+  sample.getPointsInto(sequence);
+  check(identical(sequence.storage, sample.storage) && sequence[0].x == 6);
 
   final combined = shared.ReadFrameView(Uint8List.fromList(sampleBytes));
   combined.position.x = 40;

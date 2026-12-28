@@ -31,11 +31,7 @@ struct HelperFlat {
 }
 
 #[derive(Intrlay)]
-#[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true
-)]
+#[intrlay(accessors(value = false, byte_range = true, components = true))]
 struct FieldRecord {
     matrix: [[f32; 4]; 4],
     #[intrlay(project = "fields")]
@@ -52,35 +48,25 @@ struct FieldRecord {
 }
 
 #[derive(Intrlay)]
-#[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true
-)]
+#[intrlay(accessors(value = false, byte_range = true, components = true))]
 struct VisibleRecord {
-    #[intrlay(generate_value_accessors = true, generate_component_accessors = false)]
+    #[intrlay(accessors(value = true, components = false))]
     lanes: [f32; 2],
 }
 
 #[derive(Intrlay)]
 struct FieldRows {
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true,
-        generate_component_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, byte_range = true, components = true)
     )]
     rows: Vec<FieldRecord>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     visible: Vec<VisibleRecord>,
 }
 
 #[derive(Intrlay)]
-#[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true
-)]
+#[intrlay(accessors(value = false, byte_range = true, components = true))]
 enum RawChoice {
     Empty,
     Data {
@@ -94,20 +80,16 @@ enum RawChoice {
 #[derive(Intrlay)]
 struct RawChoices {
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true,
-        generate_component_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, byte_range = true, components = true)
     )]
     items: Vec<RawChoice>,
 }
 
 #[derive(Intrlay)]
 #[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true,
-    generate_setters = false
+    accessors(value = false, byte_range = true, components = true),
+    generate(setters = false)
 )]
 struct ReadHelper {
     lanes: [f32; 2],
@@ -115,10 +97,8 @@ struct ReadHelper {
 
 #[derive(Intrlay)]
 #[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true,
-    generate_getters = false
+    accessors(value = false, byte_range = true, components = true),
+    generate(getters = false)
 )]
 struct WriteHelper {
     lanes: [f32; 2],
@@ -126,11 +106,8 @@ struct WriteHelper {
 
 #[derive(Intrlay)]
 #[intrlay(
-    generate_value_accessors = false,
-    generate_byte_range_accessors = true,
-    generate_component_accessors = true,
-    generate_getters = false,
-    generate_setters = false
+    accessors(value = false, byte_range = true, components = true),
+    generate(getters = false, setters = false)
 )]
 struct CreateHelper {
     lanes: [f32; 2],
@@ -139,12 +116,10 @@ struct CreateHelper {
 #[derive(Intrlay)]
 struct LanguageHelper {
     #[intrlay(
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true,
-        generate_component_accessors = true,
-        typescript(generate_value_accessors = true, generate_byte_range_accessors = false),
-        python(generate_component_accessors = false),
-        dart(generate_value_accessors = true)
+        accessors(value = false, byte_range = true, components = true),
+        typescript(accessors(value = true, byte_range = false)),
+        python(accessors(components = false)),
+        dart(accessors(value = true))
     )]
     filtered: [f32; 2],
 }
@@ -159,28 +134,27 @@ struct IndexedSample {
 }
 
 #[derive(Intrlay)]
-#[intrlay(transparent, create = false)]
+#[intrlay(transparent, generate(create = false))]
 struct IndexedSamples(
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_component_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, components = true)
     )]
     Vec<IndexedSample>,
 );
 
 #[derive(Intrlay)]
-#[intrlay(transparent, create = false)]
+#[intrlay(transparent, generate(create = false))]
 struct NestedSamples(IndexedSamples);
 
 #[derive(Intrlay)]
-#[intrlay(generate_value_accessors = false)]
+#[intrlay(accessors(value = false))]
 struct FoldedHelpers {
     samples: NestedSamples,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_value_accessors = false, generate_byte_range_accessors = true)]
+#[intrlay(accessors(value = false, byte_range = true))]
 struct ArrayRanges {
     records: Vec<HelperChild>,
     fixed: [HelperChild; 2],
@@ -192,7 +166,7 @@ struct ArrayRanges {
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_value_accessors = false, generate_byte_range_accessors = true)]
+#[intrlay(accessors(value = false, byte_range = true))]
 enum ArrayChoice {
     Empty,
     Data {
@@ -203,7 +177,7 @@ enum ArrayChoice {
 
 #[derive(Intrlay)]
 struct ArrayChoices {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<ArrayChoice>,
 }
 
@@ -380,7 +354,7 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn Error>> {
 mod tests {
     #![allow(clippy::expect_used, reason = "fixture declarations have fixed names")]
 
-    use intrlay::schema::{DefinitionKind, Exposure, NameCase, TargetOptions};
+    use intrlay::schema::{DefinitionKind, NameCase, TargetOptions};
 
     use super::*;
 
@@ -536,20 +510,17 @@ mod tests {
     }
 
     #[derive(Intrlay)]
-    #[intrlay(
-        generate_byte_range_accessors = true,
-        generate_component_accessors = true
-    )]
+    #[intrlay(accessors(byte_range = true, components = true))]
     enum VariantOverrides {
-        #[intrlay(generate_value_accessors = false)]
+        #[intrlay(accessors(value = false))]
         Hidden {
-            #[intrlay(generate_value_accessors = true)]
+            #[intrlay(accessors(value = true))]
             restored: [f32; 2],
             omitted: [f32; 2],
         },
-        #[intrlay(generate_value_accessors = true)]
+        #[intrlay(accessors(value = true))]
         Shown {
-            #[intrlay(generate_value_accessors = false)]
+            #[intrlay(accessors(value = false))]
             suppressed: [f32; 2],
             retained: [f32; 2],
         },
@@ -557,7 +528,7 @@ mod tests {
 
     #[derive(Intrlay)]
     struct IndexedVariantOverrides {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         items: Vec<VariantOverrides>,
     }
 
@@ -615,7 +586,7 @@ mod tests {
     }
 
     #[derive(Intrlay)]
-    #[intrlay(generate_value_accessors = false, generate_byte_range_accessors = true)]
+    #[intrlay(accessors(value = false, byte_range = true))]
     enum SyntheticPayloadChoice {
         Payload {
             #[intrlay(project = "flatten")]
@@ -628,7 +599,7 @@ mod tests {
 
     #[derive(Intrlay)]
     struct SyntheticPayloadRows {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         rows: Vec<SyntheticPayloadChoice>,
     }
 
@@ -710,19 +681,15 @@ mod tests {
     }
 
     #[derive(Intrlay)]
-    #[intrlay(
-        generate_value_accessors = false,
-        generate_component_accessors = true,
-        generate_byte_range_accessors = true
-    )]
+    #[intrlay(accessors(value = false, components = true, byte_range = true))]
     struct InheritedHelpers {
-        #[intrlay(project = "indexed")]
+        #[intrlay(view(indexed_fields = true))]
         rows: Vec<InheritedElement>,
     }
 
     #[test]
     fn indexed_collections_inherit_containing_helper_defaults() -> Result<(), Box<dyn Error>> {
-        for exposure in [Exposure::Indexed, Exposure::IndexedOnly] {
+        for read_elements in [true, false] {
             for overrides in [false, true] {
                 let mut registry = Registry::new();
                 registry.export::<InheritedHelpers>("InheritedHelpers");
@@ -737,7 +704,7 @@ mod tests {
                 };
                 for language in [Language::TypeScript, Language::Python, Language::Dart] {
                     let options = fields[0].targets.entry(language).or_default();
-                    options.exposure = Some(exposure);
+                    options.view.get_or_insert_default().element_getter = Some(read_elements);
                     if overrides {
                         options.generate_value_accessors = Some(true);
                         options.generate_component_accessors = Some(false);
@@ -753,7 +720,9 @@ mod tests {
                         Language::Dart => ("get rows ", "operator [](", NameCase::CamelCase),
                         _ => ("get rows()", "public get(", NameCase::CamelCase),
                     };
-                    let context = format!("{language:?}, {exposure:?}, overrides={overrides}");
+                    let context = format!(
+                        "{language:?}, read_elements={read_elements}, overrides={overrides}"
+                    );
                     assert!(
                         owner.contains(navigation),
                         "{context}: missing collection navigation"
@@ -773,7 +742,7 @@ mod tests {
                             "{context}: {accessor}"
                         );
                     }
-                    let elements = overrides && exposure == Exposure::Indexed;
+                    let elements = overrides && read_elements;
                     assert_eq!(
                         collection.contains(element_getter),
                         elements,
@@ -797,10 +766,8 @@ mod tests {
     #[derive(Intrlay)]
     struct NestedVectorRow {
         #[intrlay(
-            project = "indexed_only",
-            generate_value_accessors = false,
-            generate_component_accessors = true,
-            generate_byte_range_accessors = true
+            view(indexed_fields = true, element_getter = false),
+            accessors(value = false, components = true, byte_range = true)
         )]
         children: Vec<InheritedElement>,
     }
@@ -808,23 +775,21 @@ mod tests {
     #[derive(Intrlay)]
     struct NestedArrayRow {
         #[intrlay(
-            project = "indexed_only",
-            generate_value_accessors = false,
-            generate_component_accessors = true,
-            generate_byte_range_accessors = true
+            view(indexed_fields = true, element_getter = false),
+            accessors(value = false, components = true, byte_range = true)
         )]
         children: [InheritedElement; 2],
     }
 
     #[derive(Intrlay)]
     struct NestedVectorRows {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         rows: Vec<NestedVectorRow>,
     }
 
     #[derive(Intrlay)]
     struct NestedArrayRows {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         rows: Vec<NestedArrayRow>,
     }
 
@@ -905,20 +870,20 @@ mod tests {
 
     #[derive(Intrlay)]
     struct RangeCollision {
-        #[intrlay(generate_byte_range_accessors = true)]
+        #[intrlay(accessors(byte_range = true))]
         values: [f32; 2],
         values_byte_offset: u32,
     }
 
     #[derive(Intrlay)]
     struct IndexedCollision {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         rows: Vec<RangeCollision>,
     }
 
     #[derive(Intrlay)]
     struct ComponentCollision {
-        #[intrlay(generate_component_accessors = true)]
+        #[intrlay(accessors(components = true))]
         values: [f32; 2],
         get_values_component: u32,
     }

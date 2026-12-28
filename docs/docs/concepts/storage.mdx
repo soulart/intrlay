@@ -44,8 +44,14 @@ objects. These rules apply to nested inputs and iterator-backed sources too.
 In TypeScript, Dart, and Python, each access to a child view or numeric array
 creates a new wrapper over the same bytes. Keep the result in a local variable
 for repeated reads.
-When each element is a view, use `getInto(index, result)` (`get_into` in
-Python) to move one view through the collection.
+
+For a field that returns a view, `shape.getPositionInto(point)` reuses an
+existing `point` instead of allocating another view. Python spells this
+`shape.get_position_into(point)`. Indexed field access takes the index first,
+as in `shapes.getPositionInto(i, point)`.
+
+Use `getInto(index, result)` (`get_into` in Python) to move one element view
+through a collection.
 
 ```typescript
 const points = drawing.points;
@@ -59,6 +65,10 @@ if (points.length > 0) {
     console.log(totalX);
 }
 ```
+
+For optional values and variant fields, these methods return a boolean.
+An absent value or inactive variant returns `false` and leaves the destination
+unchanged. Use the ordinary getter to distinguish nested optional states.
 
 Use `point.rebind(storage, byteOffset)` to point at an existing encoding
 directly. The offset defaults to zero and is relative to the supplied

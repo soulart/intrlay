@@ -22,6 +22,7 @@ import omitted
 import inherited
 import correlated
 import correlated_enabled
+import collection_policy
 import navigation
 import inactive
 import helper_requests
@@ -44,6 +45,7 @@ policy = reuse.ReusePolicyView.create({
     "pinned": [{"rebind": 7}],
 })
 assert not hasattr(policy, "rebind")
+assert not hasattr(policy, "get_fixed_into")
 assert not hasattr(policy.points, "rebind")
 assert not hasattr(policy.points, "get_into")
 assert not hasattr(policy.pinned, "get_into")
@@ -52,6 +54,36 @@ reused = policy.points[0]
 assert reused.x == 1
 policy.fixed.get_into(1, reused)
 assert reused.x == 5
+
+collections = reuse.CollectionsView.create({
+    "slots": [{"value": 1}, {"value": 2}],
+    "groups": [[{"value": 3}]],
+})
+assert len(collections.slots) == 2
+assert not hasattr(collections.slots, "__getitem__")
+assert not hasattr(collections.slots, "get_value")
+collections.slots[0] = {"value": 4}
+assert collections.storage.u32[0] == 4
+group = collections.groups[0]
+assert not hasattr(group, "__getitem__")
+assert not hasattr(group, "get_into")
+assert group.get_value(0) == 3
+group.set_value(0, 5)
+assert group.get_value(0) == 5
+
+nested_reuse = reuse.NestedView.create({
+    "pinned": {"x": 7, "y": 8},
+    "optional": [None, {"x": 9, "y": 10}],
+    "choices": [{"kind": reuse.ChoiceKind.Empty}, {"kind": reuse.ChoiceKind.Point, "point": {"x": 11, "y": 12}}],
+})
+assert not hasattr(nested_reuse, "get_pinned_into")
+assert nested_reuse.optional.get_into(1, reused)
+assert not nested_reuse.optional.get_into(0, reused)
+assert reused.x == 9
+assert not hasattr(nested_reuse.choices, "__getitem__")
+assert nested_reuse.choices.get_point_point_into(1, reused)
+assert not nested_reuse.choices.get_point_point_into(0, reused)
+assert reused.x == 11
 
 sample = read.ReadFrameView(encoded())
 for point, expected in [
@@ -63,6 +95,20 @@ for point, expected in [
     assert isinstance(type(point).x, property) and type(point).x.fset is None
 assert not hasattr(sample, "set_position")
 assert not hasattr(sample.points, "__setitem__")
+destination = sample.points[0]
+assert sample.get_optional_into(destination)
+assert destination.x == 4
+assert sample.choice.get_point_point_into(destination)
+assert destination.x == 12
+branch = sample.branch
+branch.get_position_into(destination)
+assert destination.x == 14
+assert branch.get_next_into(branch)
+assert not branch.get_next_into(branch)
+assert branch.position.x == 16
+sequence = read.ReadFrameView(encoded()).points
+sample.get_points_into(sequence)
+assert sequence.storage is sample.storage and sequence[0].x == 6
 
 combined = shared.ReadFrameView(encoded())
 assert isinstance(combined.position, shared.Vec3View)
@@ -169,6 +215,59 @@ allowed.entries.set_sample_values_component(0, 1, 8)
 assert allowed.entries.get_sample_values_component(0, 1) == 8
 assert allowed.storage.f32[allowed.entries.get_sample_values_byte_offset(0) // 4] == 3
 assert allowed.entries[0].sample_point_x == 7
+
+pair = [{"x": 1, "y": 2}, {"x": 3, "y": 4}]
+selected = collection_policy.CollectionPolicyView.create({
+    "numeric": [memoryview(array("f", [5, 6]))], "ranges": pair, "values": pair, "fixed": pair,
+})
+numeric_sequence = collection_policy.IntrlaySequenceOfNumericPointView.create([])
+selected.get_numeric_into(numeric_sequence)
+numeric_point = numeric_sequence[0]
+selected.numeric.set_x(0, 7)
+assert numeric_point[0] == 7 and selected.numeric.get_y(0) == 6
+for region in (selected.ranges, selected.fixed):
+    assert region.get_x_byte_length(1) == 4
+    assert selected.storage.f32[region.get_x_byte_offset(1) // 4] == 3
+    assert not any(hasattr(region, name) for name in ("__getitem__", "get_into", "get_x", "set_x"))
+exported_list = collection_policy.PointListView.create(pair)
+assert not hasattr(exported_list, "data_byte_offset")
+assert type(exported_list.data) is type(selected.values)
+standalone = collection_policy.IntrlaySequenceOfPointView.create(pair)
+destination = standalone[0]
+selected.values.get_into(1, destination)
+destination.y = 8
+assert selected.values.get_y(1) == 8 and standalone.get_y(1) == 4
+assert not hasattr(selected.values, "get_x_byte_offset")
+
+wrapped = collection_policy.WrappedCollectionsView.create({
+    "optional": pair, "boxed": pair, "inherited": pair, "omitted": pair, "points": pair, "fixed": pair,
+})
+reused = wrapped.boxed
+assert wrapped.get_optional_into(reused)
+assert reused.get_x_byte_offset(1) == wrapped.optional.get_x_byte_offset(1)
+wrapped.get_inherited_into(reused)
+assert reused.get_x_byte_offset(1) == wrapped.inherited.get_x_byte_offset(1)
+for region in (wrapped.optional, wrapped.boxed, wrapped.inherited):
+    assert wrapped.storage.f32[region.get_x_byte_offset(1) // 4] == 3
+    assert not hasattr(region, "create") and not hasattr(region, "__getitem__")
+assert not hasattr(wrapped, "omitted") and not hasattr(wrapped, "get_omitted_into")
+
+for view in (
+    collection_policy.IntrlaySequenceOfPointViewByteRanges,
+    collection_policy.IntrlayArray2OfPointViewByteRanges,
+):
+    buffer = bytearray(view.compute_byte_length(pair))
+    assert view.write_into(buffer, pair) == len(buffer)
+    owned = view.create(pair)
+    borrowed = view.create_in_place(buffer, pair)
+    assert owned[1].x == 3
+    assert borrowed.storage.f32[borrowed.get_y_byte_offset(1) // 4] == 4
+
+flat_row = collection_policy.FlatRowView.create({"points": pair})
+flat_grid = collection_policy.FlatGridView.create({"rows": [pair]})
+for row in (flat_row.points, flat_grid.rows[0]):
+    assert row.get_x(1) == 3
+    assert not hasattr(row, "__getitem__") and not hasattr(row, "get_x_byte_offset")
 
 no_elements = navigation.ElementNavigationView.create({"omitted": [{"x": 1, "y": 2}], "indexed": [{"x": 3, "y": 4}]})
 assert type(no_elements.omitted) is type(no_elements.indexed)

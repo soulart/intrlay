@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{documentation, input_type, load, mutation, optional_type, output_type};
 use crate::{
     GenerateError,
-    api::IndexedAccessors,
+    api::{IndexedAccessors, RebindSource},
     plan::{Id, Node, TypeGraph},
 };
 
@@ -35,11 +35,7 @@ pub(super) fn fields(
     }
     if plan.folded_field(element).is_none() {
         for (field, variant) in child.fields() {
-            let offset = format!(
-                "({position}) + index * {} + {}",
-                plan.nodes[element].layout.size(),
-                field.offset
-            );
+            let offset = format!("{element_offset} + {}", field.offset);
             let tag = variant.map(|variant| (variant.tag, element_offset.as_str()));
             let api = IndexedAccessors::new(plan, node, child, field, variant);
             super::field_helpers::emit(output, plan, &api.helpers, field, &offset, tag, true)?;
@@ -103,6 +99,16 @@ pub(super) fn fields(
                         indexed_guard(tag, "").replace('\n', "\n        "),
                         mutation::body(plan, mutation, &offset)?
                     )
+                )?;
+            }
+            if let Some(getter) = &api.get_into {
+                super::field_helpers::get_into(
+                    output,
+                    plan,
+                    getter,
+                    &offset,
+                    tag,
+                    RebindSource::Indexed(field),
                 )?;
             }
         }

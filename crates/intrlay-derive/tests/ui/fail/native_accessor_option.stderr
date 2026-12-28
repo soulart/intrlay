@@ -1,17 +1,17 @@
 error: accessor generation options apply only to typescript, python, and dart
- --> tests/ui/fail/native_accessor_option.rs:2:16
+ --> tests/ui/fail/native_accessor_option.rs:2:25
   |
-2 | #[intrlay(rust(generate_getters = false))]
-  |                ^^^^^^^^^^^^^^^^
+2 | #[intrlay(rust(generate(getters = false)))]
+  |                         ^^^^^^^^^^^^^^^
 
 error: accessor generation options apply only to typescript, python, and dart
- --> tests/ui/fail/native_accessor_option.rs:6:15
+ --> tests/ui/fail/native_accessor_option.rs:6:24
   |
-6 | #[intrlay(cpp(generate_setters = false))]
-  |               ^^^^^^^^^^^^^^^^
+6 | #[intrlay(cpp(generate(setters = false)))]
+  |                        ^^^^^^^^^^^^^^^
 
 error: accessor generation options apply only to typescript, python, and dart
-  --> tests/ui/fail/native_accessor_option.rs:10:18
+  --> tests/ui/fail/native_accessor_option.rs:10:27
    |
-10 | #[intrlay(csharp(generate_setters = false))]
-   |                  ^^^^^^^^^^^^^^^^
+10 | #[intrlay(csharp(generate(setters = false)))]
+   |                           ^^^^^^^^^^^^^^^

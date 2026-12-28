@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.12]
+
+- **Breaking annotation changes.** Group generation options under `generate`
+  and accessor families under `accessors`. For example, replace
+  `generate_setters = false` with `generate(setters = false)` in Rust or
+  `generate.setters = false` in C++. Use `view` to configure the returned
+  view and `elements` to configure a collection's elements.
+- Replace `project = "indexed"` with `view(indexed_fields = true)` in Rust
+  or `view.indexed_fields = true` in C++. To migrate `indexed_only`, also set
+  `element_getter = false` in the same view.
+- Reuse a destination view when reading nested fields and indexed fields in
+  TypeScript, Dart, and Python. For example, `getPositionInto` (`get_position_into`
+  in Python) leaves the destination unchanged when the field is absent or
+  its enum variant is inactive.
+- Allow unused Rust input aliases in private modules without suppressing
+  warnings for other imports.
+
+Update source annotations before regenerating bindings. The wire format is unchanged.
+
 ## [0.1.11]
 
 - Encode directly into caller-provided buffers in one pass across all six

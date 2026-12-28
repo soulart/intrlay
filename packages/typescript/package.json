@@ -1,6 +1,6 @@
 {
   "name": "@intrlay/runtime",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "type": "module",
   "description": "Typed storage for generated Intrlay memory views",
   "repository": {

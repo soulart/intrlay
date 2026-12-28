@@ -31,7 +31,7 @@ enum PayloadEvent {
     Waiting,
     TaskDone {
         request_id: u32,
-        #[intrlay(generate_setters = false)]
+        #[intrlay(generate(setters = false))]
         saved_id: u32,
     },
     #[intrlay(
@@ -55,7 +55,7 @@ enum PayloadEvent {
         #[intrlay(project = "flatten")]
         payload: PayloadRecord,
     },
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     SetOnly {
         request_id: u32,
     },

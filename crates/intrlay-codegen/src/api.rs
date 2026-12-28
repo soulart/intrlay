@@ -5,16 +5,18 @@
 
 mod field_helpers;
 mod policy;
+mod rebind;
 mod view_storage;
 pub use field_helpers::FieldHelpers;
 pub use policy::{AccessorContext, ApiPolicy, DefaultApi, ViewName};
+pub use rebind::{RebindGetter, RebindSource};
 pub use view_storage::ViewStorage;
 
 use intrlay_schema::ApiGeneration;
 
 use crate::{
     GenerateError,
-    plan::{Field, Id, Kind, Mutation, Node, TypeGraph, Variant, field_requests, indexed_requests},
+    plan::{Field, Id, Mutation, Node, TypeGraph, Variant, field_requests, indexed_requests},
     symbols,
 };
 
@@ -39,6 +41,7 @@ pub struct Accessor {
     pub name: String,
     pub generation: ApiGeneration,
     pub getter: bool,
+    pub get_into: Option<RebindGetter>,
     pub setter: Option<Setter>,
     pub mutable: Option<String>,
     pub replace: Option<String>,
@@ -47,7 +50,7 @@ pub struct Accessor {
 
 impl Accessor {
     pub fn field(plan: &TypeGraph, node: &Node, field: &Field, variant: Option<&Variant>) -> Self {
-        let generation = value_requests(plan, field, field_requests(node, field));
+        let (generation, reuse) = value_requests(plan, field, field_requests(node, field));
         let mut accessor = Self::new(
             plan,
             field.ty,
@@ -66,6 +69,13 @@ impl Accessor {
             false,
         );
         accessor.helpers = FieldHelpers::field(plan, node, field, &accessor.name);
+        accessor.get_into = RebindGetter::resolve(
+            plan,
+            field.ty,
+            field.options.exposure,
+            reuse,
+            Some(&accessor.name),
+        );
         plan.backend.api.customize_accessor(
             plan,
             &mut accessor,
@@ -88,6 +98,12 @@ impl Accessor {
             false,
             true,
         );
+        let reuse = node
+            .options
+            .view_requests()
+            .any(|request| request.rebind && request.value_generation().getters);
+        accessor.get_into =
+            RebindGetter::resolve(plan, id, node.options.exposure, reuse, Some(&accessor.name));
         if let Some(setter) = &mut accessor.setter
             && !setter.property
         {
@@ -155,6 +171,7 @@ impl Accessor {
             name,
             generation,
             getter,
+            get_into: None,
             setter,
             helpers: FieldHelpers::default(),
         }
@@ -166,6 +183,9 @@ impl Accessor {
         if self.getter || (!read_only && self.setter.as_ref().is_some_and(|setter| setter.property))
         {
             members.push((self.name.as_str(), "field accessor"));
+        }
+        if let Some(getter) = &self.get_into {
+            members.push((&getter.name, "reusable field getter"));
         }
         if !read_only {
             if let Some(name) = &self.replace {
@@ -189,110 +209,38 @@ fn needs_navigation_getter(plan: &TypeGraph, id: Id, generation: ApiGeneration) 
     generation.getters || (generation.setters && plan.borrows_content(id))
 }
 
-fn mask_values(mut generation: ApiGeneration, enabled: bool) -> ApiGeneration {
-    generation.getters &= enabled;
-    generation.setters &= enabled;
-    generation
-}
-
 fn value_requests(
     plan: &TypeGraph,
     field: &Field,
     requests: impl Iterator<Item = crate::plan::AccessorRequest>,
-) -> ApiGeneration {
-    requests.fold(
-        ApiGeneration {
-            getters: false,
-            setters: false,
-            create: false,
-        },
-        |mut result, request| {
-            let generation = field_value_generation(
-                plan,
-                field,
-                request.generation(),
-                request.values.unwrap_or(true),
-            );
-            result.getters |= generation.getters;
-            result.setters |= generation.setters;
-            result
-        },
-    )
-}
-
-/// Indexed collections need a navigation getter even when value access is
-/// omitted. Keep the path to their helpers without enabling whole-value setters.
-fn field_value_generation(
-    plan: &TypeGraph,
-    field: &Field,
-    generation: ApiGeneration,
-    values: bool,
-) -> ApiGeneration {
-    let mut selected = mask_values(generation, values);
-    // Transparent reference-type wrappers expose their inner collection API.
-    // Follow only that folding path; numeric projections have no indexed view.
-    let mut collection = field;
-    while !matches!(
-        collection.options.exposure,
-        intrlay_schema::Exposure::TypedArray(_)
-    ) && let Some(inner) = plan.folded_field(collection.ty)
-    {
-        collection = inner;
-    }
-    let indexed = matches!(
-        plan.nodes[collection.ty].kind,
-        crate::plan::Kind::Array { .. } | crate::plan::Kind::Sequence(_)
-    ) && matches!(
-        collection.options.exposure,
-        intrlay_schema::Exposure::Indexed | intrlay_schema::Exposure::IndexedOnly
-    );
-    selected.getters |= indexed && needs_navigation_getter(plan, field.ty, generation);
-    selected
-}
-
-/// An element getter can reuse a destination when it always returns a view.
-/// Transparent fields are inline and each Box adds a relative pointer.
-/// Optional elements retain their normal nullable getter.
-pub struct RebindTarget {
-    pub id: Id,
-    pub indirections: usize,
-}
-
-impl RebindTarget {
-    fn resolve(plan: &TypeGraph, mut id: Id) -> Option<Self> {
-        let mut indirections = 0;
-        let mut exposure = plan.nodes[id].options.exposure;
-        // Recursive boxed aliases need not lead to a view.
-        for _ in 0..plan.nodes.len() {
-            let node = &plan.nodes[id];
-            if matches!(exposure, intrlay_schema::Exposure::TypedArray(_)) || node.is_value_enum() {
-                return None;
-            }
-            if let Some(field) = plan.folded_field(id) {
-                id = field.ty;
-                exposure = field.options.exposure;
-            } else if let Kind::Boxed(value) = node.kind {
-                id = value;
-                exposure = plan.nodes[id].options.exposure;
-                indirections += 1;
-            } else {
-                return matches!(
-                    node.kind,
-                    Kind::Record(_) | Kind::Enum(_) | Kind::Sequence(_) | Kind::Array { .. }
-                )
-                .then_some(Self { id, indirections })
-                .filter(|_| node.options.emits_rebind());
-            }
+) -> (ApiGeneration, bool) {
+    let mut result = ApiGeneration {
+        getters: false,
+        setters: false,
+        create: false,
+    };
+    let mut reuse = false;
+    for request in requests {
+        let mut generation = request.value_generation();
+        if request.values == Some(false)
+            && plan.indexed_collection(field, request.indexed_fields_override())
+        {
+            generation.getters = needs_navigation_getter(plan, field.ty, request.generation());
         }
-        None
+        result.getters |= generation.getters;
+        result.setters |= generation.setters;
+        // A setter-only use or a separate request for rebind cannot add
+        // a second getter to another use of the same shared view.
+        reuse |= request.rebind && request.getters && generation.getters;
     }
+    (result, reuse)
 }
 
 /// Element access shared by collection emission and target-specific name checks.
 /// Backends choose named methods, operators, or language-defined special methods.
 pub struct CollectionAccessors {
     pub getter: bool,
-    pub get_into: Option<RebindTarget>,
+    pub get_into: Option<RebindGetter>,
     pub setter: Option<Mutation>,
 }
 
@@ -303,23 +251,23 @@ impl CollectionAccessors {
         // A separate indexed-only use cannot enable getInto on its own.
         let mut getter = false;
         let mut reuse = false;
-        if owner.options.exposure != intrlay_schema::Exposure::IndexedOnly {
-            for request in owner.options.view_requests() {
-                if request.elements()
-                    && needs_navigation_getter(plan, element, request.value_generation())
-                {
-                    getter = true;
-                    reuse |= request.rebind;
-                }
+        for request in owner.options.view_requests() {
+            if request.element_getter()
+                && needs_navigation_getter(plan, element, request.value_generation())
+            {
+                getter = true;
+                reuse |= request.rebind && request.getters;
             }
         }
         Self {
             getter,
-            get_into: if reuse && !plan.backend.language.has_value_types() {
-                RebindTarget::resolve(plan, element)
-            } else {
-                None
-            },
+            get_into: RebindGetter::resolve(
+                plan,
+                element,
+                plan.nodes[element].options.exposure,
+                reuse,
+                None,
+            ),
             setter: generation.setters.then(|| plan.mutation(element)).flatten(),
         }
     }
@@ -328,6 +276,7 @@ impl CollectionAccessors {
 /// Indexed field and numeric-lane methods for reference-language collections.
 pub struct IndexedAccessors {
     pub getter: Option<String>,
+    pub get_into: Option<RebindGetter>,
     pub setter: Option<Setter>,
     pub helpers: FieldHelpers,
 }
@@ -340,7 +289,8 @@ impl IndexedAccessors {
         field: &Field,
         variant: Option<&Variant>,
     ) -> Self {
-        let generation = value_requests(plan, field, indexed_requests(owner, element, field));
+        let (generation, reuse) =
+            value_requests(plan, field, indexed_requests(owner, element, field));
         let name = variant.map_or_else(
             || plan.backend.api.field_accessor(plan, field, true),
             |variant| {
@@ -356,6 +306,13 @@ impl IndexedAccessors {
         let helpers = FieldHelpers::indexed(plan, owner, element, field, &name);
         Self {
             getter: needs_navigation_getter(plan, field.ty, generation).then(|| method("get", "")),
+            get_into: RebindGetter::resolve(
+                plan,
+                field.ty,
+                field.options.exposure,
+                reuse,
+                Some(&name),
+            ),
             setter: generation
                 .setters
                 .then(|| plan.mutation(field.ty))
@@ -372,12 +329,8 @@ impl IndexedAccessors {
     /// Payload enums need a discriminant without constructing an element view.
     pub fn tag(plan: &TypeGraph, owner: &Node, element: &Node) -> Option<String> {
         (matches!(element.kind, crate::plan::Kind::Enum(_))
-            && matches!(
-                owner.options.exposure,
-                intrlay_schema::Exposure::Indexed | intrlay_schema::Exposure::IndexedOnly
-            )
             && owner.options.view_requests().any(|parent| {
-                parent.indexed()
+                parent.indexed_fields()
                     && parent.getters
                     && element
                         .options
@@ -390,6 +343,10 @@ impl IndexedAccessors {
     pub fn declarations(&self) -> impl Iterator<Item = (&str, &'static str)> {
         [
             (self.getter.as_deref(), "indexed field accessor"),
+            (
+                self.get_into.as_ref().map(|getter| getter.name.as_str()),
+                "reusable indexed field getter",
+            ),
             (
                 self.setter.as_ref().map(|setter| setter.name.as_str()),
                 "indexed field accessor",

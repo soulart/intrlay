@@ -5,8 +5,8 @@ use std::fmt::Write;
 use super::{method, scalar_type, storage_index, storage_name};
 use crate::{
     GenerateError,
-    api::FieldHelpers,
-    plan::{ByteRange, Field, NumericRegion, RegionStep, TypeGraph},
+    api::{FieldHelpers, RebindGetter, RebindSource},
+    plan::{ByteRange, Field, Region, RegionStep, TypeGraph},
 };
 
 pub(super) fn emit(
@@ -19,18 +19,18 @@ pub(super) fn emit(
     indexed: bool,
 ) -> Result<(), GenerateError> {
     ranges(output, plan, api, field, offset, tag, indexed)?;
-    let Some(region) = plan.numeric_region(field) else {
+    let Some((scalar, region)) = plan.numeric_region(field) else {
         return Ok(());
     };
     let parameters = if indexed { "index: number, " } else { "" };
     let lane = format!(
         "this.$[storage].{}[({}) + component]",
-        storage_name(region.scalar),
-        storage_index(region.scalar, "position")
+        storage_name(scalar),
+        storage_index(scalar, "position")
     );
     let docs = FieldHelpers::component_docs(field, indexed);
     if let Some(name) = &api.component_getter {
-        let mut ty = scalar_type(region.scalar).to_owned();
+        let mut ty = scalar_type(scalar).to_owned();
         if region.optional() {
             ty.push_str(" | null");
         }
@@ -41,7 +41,10 @@ pub(super) fn emit(
         method(
             output,
             &format!("public {name}({parameters}component: number): {ty}"),
-            &format!("{}return {lane}!;", position(&region, offset, tag, false)),
+            &format!(
+                "{}return {lane}!;",
+                position(&region, offset, tag, " undefined", " null")
+            ),
             &docs,
         )?;
     }
@@ -53,13 +56,52 @@ pub(super) fn emit(
             output,
             &format!(
                 "public {name}({parameters}component: number, value: {}): void",
-                scalar_type(region.scalar)
+                scalar_type(scalar)
             ),
-            &format!("{}{lane} = value;", position(&region, offset, tag, true)),
+            &format!("{}{lane} = value;", position(&region, offset, tag, "", "")),
             &docs,
         )?;
     }
     Ok(())
+}
+
+pub(super) fn get_into(
+    output: &mut String,
+    plan: &TypeGraph,
+    getter: &RebindGetter,
+    offset: &str,
+    tag: Option<(u32, &str)>,
+    source: RebindSource<'_>,
+) -> Result<(), GenerateError> {
+    let region = &getter.region;
+    let conditional = tag.is_some() || region.optional();
+    let docs = source.docs(conditional);
+    let name = &getter.name;
+    let target = plan.view_name(region.target);
+    let result = if conditional { "boolean" } else { "void" };
+    let index = if matches!(source, RebindSource::Field) {
+        ""
+    } else {
+        "index: number, "
+    };
+    let mut body = String::new();
+    let address = if tag.is_none() && region.steps.is_empty() {
+        offset
+    } else {
+        body = position(region, offset, tag, " false", " false");
+        "position"
+    };
+    write!(body, "result.$[rebind](this.$[storage], {address});")?;
+    if conditional {
+        body.push_str("\nreturn true;");
+    }
+    writeln!(output)?;
+    method(
+        output,
+        &format!("public {name}({index}result: {target}): {result}"),
+        &body,
+        &docs,
+    )
 }
 
 fn ranges(
@@ -120,36 +162,32 @@ fn ranges(
 }
 
 fn position(
-    region: &NumericRegion,
+    region: &Region,
     offset: &str,
     tag: Option<(u32, &str)>,
-    setter: bool,
+    inactive: &str,
+    absent: &str,
 ) -> String {
     let mut text = String::new();
     if let Some((tag, tag_offset)) = tag {
-        let value = if setter { "" } else { " undefined" };
         let _ = writeln!(
             text,
-            "if (this.$[storage].u32[({tag_offset}) >>> 2] !== {tag}) {{ return{value}; }}"
+            "if (this.$[storage].u32[({tag_offset}) >>> 2] !== {tag}) {{ return{inactive}; }}"
         );
     }
     let _ = writeln!(text, "let position = {offset};");
     for step in &region.steps {
         match step {
             RegionStep::Optional(offset) => {
-                let value = if setter { "" } else { " null" };
                 let _ = writeln!(
                     text,
-                    "if (this.$[storage].u8[position] === 0) {{ return{value}; }}\nposition += {offset};"
+                    "if (this.$[storage].u8[position] === 0) {{ return{absent}; }}\nposition += {offset};"
                 );
             }
-            RegionStep::Boxed => {
+            RegionStep::FollowPointer => {
                 text.push_str("position += this.$[storage].u32[position >>> 2]!;\n");
             }
         }
-    }
-    if region.sequence {
-        text.push_str("position += this.$[storage].u32[position >>> 2]!;\n");
     }
     text
 }

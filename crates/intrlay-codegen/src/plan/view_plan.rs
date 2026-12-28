@@ -7,9 +7,7 @@ use intrlay_schema::Exposure;
 
 use crate::{GenerateError, api::ViewStorage};
 
-use super::{
-    AccessorPolicy, AccessorRequest, Id, Kind, Options, TypeGraph, accessor_requests::AccessorHints,
-};
+use super::{AccessorPolicy, AccessorRequest, Id, Kind, Options, TypeGraph};
 
 // Identical helper families can originate from different uses. Keep those
 // requests distinct until reachable collection APIs are deliberately unioned.
@@ -53,7 +51,7 @@ impl ViewPlan {
         }
         let mut types = builder.plan;
         let emitted = types.collect_views();
-        let emitted = types.merge_collection_views(emitted);
+        let emitted = types.merge_collection_views(source, emitted);
         types.document_collections(&emitted);
         let mut storage = BTreeMap::new();
         if !types.backend.language.has_value_types() {
@@ -70,23 +68,27 @@ impl ViewPlan {
 }
 
 impl TypeGraph {
-    /// Use the same field-local helper choices when discovering child views and
-    /// when constructing their projected collection API.
-    pub(super) fn collection_hints(&self, id: Id, hints: &Options) -> Option<AccessorHints> {
-        match self.nodes[id].kind {
+    /// Option, Box and folded records expose the same structural collection
+    /// as a direct field. Each wrapper keeps the edge to its reached child.
+    pub(super) fn is_field_collection(&self, id: Id) -> bool {
+        let Some(region) = self.region(id, self.nodes[id].options.exposure) else {
+            return false;
+        };
+        matches!(
+            self.nodes[region.target].kind,
             Kind::Sequence(element) | Kind::Array { element, .. }
-                if self.nodes[element].has_field_payload() =>
-            {
-                Some(AccessorHints::new(hints))
-            }
-            _ => None,
-        }
+                if self.nodes[element].has_field_payload()
+        )
     }
 
     /// Ordinary and indexed collection access need the same storage and return
     /// types. Merge their requested operations instead of emitting API subsets.
     /// Numeric projections and component-helper policies retain distinct views.
-    fn merge_collection_views(&mut self, emitted: BTreeSet<Id>) -> BTreeSet<Id> {
+    fn merge_collection_views(
+        &mut self,
+        declarations: &Self,
+        emitted: BTreeSet<Id>,
+    ) -> BTreeSet<Id> {
         if self.backend.language.has_value_types() {
             return emitted;
         }
@@ -98,10 +100,7 @@ impl TypeGraph {
             let node = &self.nodes[id];
             if let Kind::Sequence(element) | Kind::Array { element, .. } = node.kind
                 && self.nodes[element].has_field_payload()
-                && matches!(
-                    node.options.exposure,
-                    Exposure::Fields | Exposure::Indexed | Exposure::IndexedOnly
-                )
+                && node.options.exposure == Exposure::Fields
             {
                 collections
                     .entry((node.codec, node.options.accessor_policy()))
@@ -112,30 +111,36 @@ impl TypeGraph {
 
         let mut aliases: Vec<_> = (0..self.nodes.len()).collect();
         for ((codec, policy), members) in collections {
-            // IDs are ordered, so a live canonical/exported view stays canonical.
-            let target = members[0];
-            let mut merged = self.nodes[target].clone();
-            let mut elements = false;
-            let mut indexed = false;
+            // Keep the ordinary view at the codec ID. Other helper families
+            // have distinct public names but share the same encoding functions.
+            // Merging the ordinary view can replace self.nodes[codec].
+            // Other policies still need the original construction settings.
+            let declaration = &declarations.nodes[codec];
+            let ordinary = policy == declaration.options.accessor_policy()
+                && members
+                    .iter()
+                    .any(|&id| self.nodes[id].options.exposure == declaration.options.exposure);
+            let target = if ordinary { codec } else { members[0] };
+            let mut merged = self.nodes[members[0]].clone();
+
             for id in members {
                 let node = &self.nodes[id];
-                elements |= node.options.exposure != Exposure::IndexedOnly;
-                indexed |= node.options.exposure != Exposure::Fields;
                 merged.options.generation.getters |= node.options.generation.getters;
                 merged.options.generation.setters |= node.options.generation.setters;
-                merged.options.generation.create |= node.options.generation.create;
                 merged.options.merge_requests(&node.options);
                 aliases[id] = target;
             }
-            merged.options.exposure = match (elements, indexed) {
-                (true, false) => Exposure::Fields,
-                (true, true) => Exposure::Indexed,
-                _ => Exposure::IndexedOnly,
-            };
-            merged.view_name.clone_from(&self.nodes[codec].view_name);
+            // Construction follows whole-element access independently of extra
+            // helpers. Both choices must come from the same reachable use.
+            merged.options.generation.create = declaration.options.generation.create
+                && merged
+                    .options
+                    .view_requests()
+                    .any(|request| request.element_getter() && request.values.unwrap_or(true));
+            merged.view_name.clone_from(&declaration.view_name);
             policy_suffix(
                 &mut merged.view_name,
-                self.nodes[codec].options.accessor_policy(),
+                declaration.options.accessor_policy(),
                 policy,
             );
             self.nodes[target] = merged;
@@ -177,16 +182,15 @@ impl ProjectionBuilder<'_> {
         &mut self,
         id: Id,
         exposure: Exposure,
-        hints: &Options,
+        parent: &Options,
     ) -> Result<Id, GenerateError> {
         let source = &self.source.nodes[id];
-        // A collection field can opt into helpers without changing another
-        // field using the same array type. Non-collection options stay local
-        // to their declaration and are consulted by IndexedAccessors directly.
         let mut options = source.options.clone();
-        if let Some(helpers) = self.source.collection_hints(id, hints) {
-            helpers.apply(&mut options);
-            options.override_request_helpers(hints);
+        if self.source.is_field_collection(id) {
+            options.retain_child_requests(parent);
+            if matches!(source.kind, Kind::Sequence(_) | Kind::Array { .. }) {
+                options.resolve_collection_policy();
+            }
         }
         let key = (
             id,
@@ -205,8 +209,6 @@ impl ProjectionBuilder<'_> {
             node.view_name.push_str(match exposure {
                 Exposure::Fields => "Fields",
                 Exposure::Flatten => "Flatten",
-                Exposure::Indexed => "Indexed",
-                Exposure::IndexedOnly => "IndexedOnly",
                 Exposure::TypedArray(_) => "Numeric",
             });
         }
@@ -257,6 +259,18 @@ impl ProjectionBuilder<'_> {
                         flattened.contexts.document(&self.plan.nodes[target].docs);
                 }
             }
+            Kind::Optional { value, .. }
+            | Kind::Boxed(value)
+            | Kind::Sequence(value)
+            | Kind::Array { element: value, .. }
+                if self.source.is_field_collection(*value) =>
+            {
+                // Follow the resolved edge through both wrappers and nested
+                // collections. Only discovery consumes the elements scope.
+                let owner = self.plan.nodes[target].options.clone();
+                *value =
+                    self.project(*value, self.source.nodes[*value].options.exposure, &owner)?;
+            }
             _ => {}
         }
         self.plan.nodes[target].kind = kind;
@@ -264,11 +278,11 @@ impl ProjectionBuilder<'_> {
     }
 
     fn project_field(&mut self, field: &mut super::Field, owner: Id) -> Result<(), GenerateError> {
-        // Container defaults apply just as field-local hints do. A collection's
-        // helper API must inherit them when its navigation getter stays available.
-        let mut hints = field.options.clone();
-        hints.inherit_helpers(&self.plan.nodes[owner].options);
-        field.ty = self.project(field.ty, field.options.exposure, &hints)?;
+        let node = &self.plan.nodes[owner];
+        if self.plan.folded_node(node).is_some() {
+            field.options.retain_owner_requests(&node.options);
+        }
+        field.ty = self.project(field.ty, field.options.exposure, &field.options)?;
         Ok(())
     }
 }

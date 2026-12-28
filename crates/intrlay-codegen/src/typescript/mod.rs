@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, ViewStorage},
+    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, Variant, WriterParameters},
 };
 
@@ -560,7 +560,7 @@ fn view(
         )?;
     }
     if node.options.generation.create {
-        construction_methods(output, plan, id)?;
+        construction_methods(output, plan, node.codec, &name)?;
     }
     view_members(output, plan, id, node)?;
     writeln!(output, "}}")?;
@@ -570,33 +570,33 @@ fn view(
 fn construction_methods(
     output: &mut String,
     plan: &TypeGraph,
-    id: Id,
+    codec: Id,
+    name: &str,
 ) -> Result<(), GenerateError> {
-    let name = plan.view_name(id);
-    let input = input_type(plan, id);
-    let compute_size = compute_size(plan, id);
-    let measured_value = if plan.has_payload(id) {
+    let input = input_type(plan, codec);
+    let compute_size = compute_size(plan, codec, name);
+    let measured_value = if plan.has_payload(codec) {
         "value"
     } else {
         "_value"
     };
-    let clear_header = if plan.writes_all_bytes(id) {
+    let clear_header = if plan.writes_all_bytes(codec) {
         ", false"
     } else {
         ""
     };
-    let (owned, borrowed, end) = if plan.has_payload(id) {
+    let (owned, borrowed, end) = if plan.has_payload(codec) {
         (
             format!(
-                "const cursor = new intrlay.Cursor({name}.$[byte_size]);\n        $[write:{id}](storage, 0, value, cursor);\n        cursor.finish(bytes.byteLength);"
+                "const cursor = new intrlay.Cursor({name}.$[byte_size]);\n        $[write:{codec}](storage, 0, value, cursor);\n        cursor.finish(bytes.byteLength);"
             ),
             format!(
-                "const cursor = intrlay.beginWrite(bytes, {name}.$[byte_size]);\n        $[write:{id}](storage, 0, value, cursor);"
+                "const cursor = intrlay.beginWrite(bytes, {name}.$[byte_size]);\n        $[write:{codec}](storage, 0, value, cursor);"
             ),
             "cursor.end".to_owned(),
         )
     } else {
-        let write = format!("$[write:{id}](storage, 0, value, undefined);");
+        let write = format!("$[write:{codec}](storage, 0, value, undefined);");
         (write.clone(), write, format!("{name}.$[byte_size]"))
     };
     let in_place = format!(
@@ -699,6 +699,16 @@ fn view_members(
                     "",
                 )?;
             }
+            if let Some(getter) = &api.get_into {
+                field_helpers::get_into(
+                    output,
+                    plan,
+                    getter,
+                    "this.$[offset]",
+                    None,
+                    RebindSource::Field,
+                )?;
+            }
         }
     }
     Ok(())
@@ -764,6 +774,16 @@ fn field_view(
             &signature,
             &format!("{guard}{}", mutation::body(plan, mutation, &position)),
             &field.docs,
+        )?;
+    }
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(
+            output,
+            plan,
+            getter,
+            &position,
+            tag.map(|tag| (tag, "this.$[offset]")),
+            RebindSource::Field,
         )?;
     }
     Ok(())
@@ -952,6 +972,7 @@ fn sequence_view(
         "\n    public get $[length](): number {{ return {length}; }}"
     )?;
     let api = CollectionAccessors::new(plan, node, element);
+    let offset = format!("({position}) + index * {}", child.layout.size());
     if api.getter {
         let index = load::index_parameter(plan, element, child.options.exposure);
         writeln!(output)?;
@@ -965,34 +986,12 @@ fn sequence_view(
                 plan,
                 &load::Read {
                     id: element,
-                    offset: &format!("({position}) + index * {}", child.layout.size()),
+                    offset: &offset,
                     exposure: child.options.exposure,
                     tag: None,
                 },
             ),
             "",
-        )?;
-    }
-    if let Some(target) = &api.get_into {
-        let mut position = format!("({position}) + index * {}", child.layout.size());
-        writeln!(
-            output,
-            "\n    public $[get_into](index: number, result: {}): void {{",
-            plan.view_name(target.id)
-        )?;
-        if target.indirections > 0 {
-            writeln!(output, "        let position = {position};")?;
-            for _ in 0..target.indirections {
-                writeln!(
-                    output,
-                    "        position += this.$[storage].u32[position >>> 2]!;"
-                )?;
-            }
-            position = "position".into();
-        }
-        writeln!(
-            output,
-            "        result.$[rebind](this.$[storage], {position});\n    }}"
         )?;
     }
     if let Some(mutation) = &api.setter {
@@ -1005,20 +1004,19 @@ fn sequence_view(
                 "public $[set](index: number, value: {}): void",
                 input_type(plan, mutation.value)
             ),
-            &mutation::body(
-                plan,
-                mutation,
-                &format!("({position}) + index * {}", child.layout.size()),
-            ),
+            &mutation::body(plan, mutation, &offset),
             "",
         )?;
+    }
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
     }
     // Indexed projections add field helpers without changing the wire type.
     indexed::fields(output, plan, node, element, &position)
 }
 
-fn compute_size(plan: &TypeGraph, id: Id) -> String {
-    let size = format!("{}.$[byte_size]", plan.view_name(id));
+fn compute_size(plan: &TypeGraph, id: Id, name: &str) -> String {
+    let size = format!("{name}.$[byte_size]");
     if !plan.has_payload(id) {
         return format!("return {size};");
     }

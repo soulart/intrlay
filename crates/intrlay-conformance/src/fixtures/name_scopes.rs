@@ -935,7 +935,11 @@ fn indexed_only_collections_reserve_only_emitted_types(
             field.targets.insert(
                 language,
                 TargetOptions {
-                    exposure: Some(Exposure::IndexedOnly),
+                    view: Some(intrlay_schema::ViewOptions {
+                        indexed_fields: Some(true),
+                        element_getter: Some(false),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
             );
@@ -960,7 +964,7 @@ fn indexed_only_collections_reserve_only_emitted_types(
         };
 
         // GetValueView is an indexed scalar getter, not an element-view type
-        // reference: indexed_only deliberately omits whole-element reads.
+        // reference: the collection deliberately omits whole-element reads.
         let generated = generate_with_options(&source, language, options.clone())?;
         assert!(!generated.contains("class GetValueView"));
         fixtures.insert(
@@ -978,7 +982,13 @@ fn indexed_only_collections_reserve_only_emitted_types(
             unreachable!()
         };
         for field in fields {
-            field.targets.entry(language).or_default().exposure = Some(Exposure::Indexed);
+            field
+                .targets
+                .entry(language)
+                .or_default()
+                .view
+                .get_or_insert_default()
+                .element_getter = Some(true);
         }
         rejects(&source, language, options, "GetValueView")?;
     }
@@ -1650,7 +1660,10 @@ fn indexed_enum_fields_reserve_the_reader_index() -> Result<(), Box<dyn Error>> 
         reference_fields(&mut source)?[0].targets.insert(
             language,
             TargetOptions {
-                exposure: Some(intrlay_schema::Exposure::Indexed),
+                view: Some(intrlay_schema::ViewOptions {
+                    indexed_fields: Some(true),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         );

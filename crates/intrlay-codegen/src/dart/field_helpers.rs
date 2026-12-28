@@ -5,8 +5,8 @@ use std::fmt::Write;
 use super::{documentation, load, scalar_type, store};
 use crate::{
     GenerateError,
-    api::FieldHelpers,
-    plan::{ByteRange, Field, NumericRegion, RegionStep, TypeGraph},
+    api::{FieldHelpers, RebindGetter, RebindSource},
+    plan::{ByteRange, Field, Region, RegionStep, TypeGraph},
 };
 
 pub(super) fn emit(
@@ -19,11 +19,11 @@ pub(super) fn emit(
     indexed: bool,
 ) -> Result<(), GenerateError> {
     ranges(output, plan, api, field, offset, tag, indexed)?;
-    let Some(region) = plan.numeric_region(field) else {
+    let Some((scalar, region)) = plan.numeric_region(field) else {
         return Ok(());
     };
     let index = if indexed { "core.int index, " } else { "" };
-    let lane = format!("position + component * {}", region.scalar.layout().size());
+    let lane = format!("position + component * {}", scalar.layout().size());
     let docs = FieldHelpers::component_docs(field, indexed);
     if let Some(name) = &api.component_getter {
         let optional = if region.optional() || tag.is_some() {
@@ -37,9 +37,9 @@ pub(super) fn emit(
         writeln!(
             output,
             "  {}{optional} {name}({index}core.int component) {{\n    {}return {};\n  }}",
-            scalar_type(region.scalar),
-            position(&region, offset, tag, false).replace('\n', "\n    "),
-            load::scalar(region.scalar, &lane)
+            scalar_type(scalar),
+            position(&region, offset, tag, " null").replace('\n', "\n    "),
+            load::scalar(scalar, &lane)
         )?;
     }
     if let Some(name) = &api.component_setter {
@@ -48,12 +48,12 @@ pub(super) fn emit(
         }
         documentation::write(output, &docs, "  ")?;
         inline_hints(output)?;
-        let write = store(region.scalar, &lane, "value").replace("storage.", "this.$[storage].");
+        let write = store(scalar, &lane, "value").replace("storage.", "this.$[storage].");
         writeln!(
             output,
             "  void {name}({index}core.int component, {} value) {{\n    {}{write};\n  }}",
-            scalar_type(region.scalar),
-            position(&region, offset, tag, true).replace('\n', "\n    ")
+            scalar_type(scalar),
+            position(&region, offset, tag, "").replace('\n', "\n    ")
         )?;
     }
     Ok(())
@@ -64,6 +64,43 @@ fn inline_hints(output: &mut String) -> Result<(), GenerateError> {
     // scalar getters with literal offsets are routinely folded into the caller.
     writeln!(output, "  @core.pragma('dart2js:tryInline')")?;
     writeln!(output, "  @core.pragma('vm:prefer-inline')")?;
+    Ok(())
+}
+
+pub(super) fn get_into(
+    output: &mut String,
+    plan: &TypeGraph,
+    getter: &RebindGetter,
+    offset: &str,
+    tag: Option<(u32, &str)>,
+    source: RebindSource<'_>,
+) -> Result<(), GenerateError> {
+    let region = &getter.region;
+    let conditional = tag.is_some() || region.optional();
+    let docs = source.docs(conditional);
+    let name = &getter.name;
+    let target = plan.view_name(region.target);
+    let result = if conditional { "core.bool" } else { "void" };
+    let index = if matches!(source, RebindSource::Field) {
+        ""
+    } else {
+        "core.int index, "
+    };
+    writeln!(output)?;
+    documentation::write(output, &docs, "  ")?;
+    writeln!(output, "  {result} {name}({index}{target} result) {{")?;
+    let address = if tag.is_none() && region.steps.is_empty() {
+        offset
+    } else {
+        let prefix = position(region, offset, tag, " false");
+        writeln!(output, "    {}", prefix.trim_end().replace('\n', "\n    "))?;
+        "position"
+    };
+    writeln!(output, "    result.$[rebind](this.$[storage], {address});")?;
+    if conditional {
+        writeln!(output, "    return true;")?;
+    }
+    writeln!(output, "  }}")?;
     Ok(())
 }
 
@@ -131,14 +168,8 @@ fn ranges(
     Ok(())
 }
 
-fn position(
-    region: &NumericRegion,
-    offset: &str,
-    tag: Option<(u32, &str)>,
-    setter: bool,
-) -> String {
+fn position(region: &Region, offset: &str, tag: Option<(u32, &str)>, value: &str) -> String {
     let mut text = String::new();
-    let value = if setter { "" } else { " null" };
     if let Some((tag, tag_offset)) = tag {
         let _ = writeln!(
             text,
@@ -154,11 +185,10 @@ fn position(
                     "if (this.$[storage].bytes[position] == 0) return{value};\nposition += {offset};"
                 );
             }
-            RegionStep::Boxed => text.push_str("position += this.$[storage].u32(position);\n"),
+            RegionStep::FollowPointer => {
+                text.push_str("position += this.$[storage].u32(position);\n");
+            }
         }
-    }
-    if region.sequence {
-        text.push_str("position += this.$[storage].u32(position);\n");
     }
     text
 }

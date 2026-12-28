@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, ViewStorage},
+    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
@@ -570,7 +570,7 @@ fn view(
     )?;
     binding(output, &name, storage, node.options.emits_rebind())?;
     if node.options.generation.create {
-        construction(output, plan, id)?;
+        construction(output, plan, node.codec, &name)?;
     }
     view_members(output, plan, id, node)?;
     writeln!(output, "}}")?;
@@ -700,7 +700,17 @@ fn view_members(
                     output,
                     "  {signature}({} value) {{\n    {}\n  }}",
                     input_type(plan, mutation.value),
-                    mutation::body(plan, mutation, "$[offset]")
+                    mutation::body(plan, mutation, "$[offset]", None)
+                )?;
+            }
+            if let Some(getter) = &api.get_into {
+                field_helpers::get_into(
+                    output,
+                    plan,
+                    getter,
+                    "$[offset]",
+                    None,
+                    RebindSource::Field,
                 )?;
             }
         }
@@ -708,13 +718,17 @@ fn view_members(
     Ok(())
 }
 
-fn construction(output: &mut String, plan: &TypeGraph, id: Id) -> Result<(), GenerateError> {
-    let name = plan.view_name(id);
-    let input = input_type(plan, id);
-    let compute_size = compute_size(plan, id);
-    let has_payload = plan.has_payload(id);
+fn construction(
+    output: &mut String,
+    plan: &TypeGraph,
+    codec: Id,
+    name: &str,
+) -> Result<(), GenerateError> {
+    let input = input_type(plan, codec);
+    let compute_size = compute_size(plan, codec);
+    let has_payload = plan.has_payload(codec);
     let measured_value = if has_payload { "value" } else { "_value" };
-    let clear_header = if plan.writes_all_bytes(id) {
+    let clear_header = if plan.writes_all_bytes(codec) {
         ", clearHeader: false"
     } else {
         ""
@@ -722,15 +736,15 @@ fn construction(output: &mut String, plan: &TypeGraph, id: Id) -> Result<(), Gen
     let (owned, borrowed, end) = if has_payload {
         (
             format!(
-                "final cursor = intrlay.Cursor($[byte_size]);\n    $[write:{id}](storage, 0, value, cursor);\n    cursor.finish(storage.bytes.length);"
+                "final cursor = intrlay.Cursor($[byte_size]);\n    $[write:{codec}](storage, 0, value, cursor);\n    cursor.finish(storage.bytes.length);"
             ),
             format!(
-                "final cursor = intrlay.Cursor.inPlace(bytes, $[byte_size]);\n    $[write:{id}](storage, 0, value, cursor);"
+                "final cursor = intrlay.Cursor.inPlace(bytes, $[byte_size]);\n    $[write:{codec}](storage, 0, value, cursor);"
             ),
             "cursor.end",
         )
     } else {
-        let write = format!("$[write:{id}](storage, 0, value, null);");
+        let write = format!("$[write:{codec}](storage, 0, value, null);");
         (write.clone(), write, "$[byte_size]")
     };
     // Only a returned view needs storage restricted to the encoded extent.
@@ -781,6 +795,10 @@ fn sequence_view(
     };
     writeln!(output, "\n  core.int get $[length] => {length};")?;
     let api = CollectionAccessors::new(plan, node, element);
+    let offset = format!(
+        "({position}) + index * {}",
+        plan.nodes[element].layout.size()
+    );
     if api.getter {
         let index = load::index_parameter(plan, element, plan.nodes[element].options.exposure);
         writeln!(output)?;
@@ -793,35 +811,10 @@ fn sequence_view(
             ),
             &load::Read {
                 id: element,
-                offset: &format!(
-                    "({position}) + index * {}",
-                    plan.nodes[element].layout.size()
-                ),
+                offset: &offset,
                 exposure: plan.nodes[element].options.exposure,
                 tag: None,
             },
-        )?;
-    }
-    if let Some(target) = &api.get_into {
-        let mut position = format!(
-            "({position}) + index * {}",
-            plan.nodes[element].layout.size()
-        );
-        writeln!(
-            output,
-            "\n  void $[get_into](core.int index, {} result) {{",
-            plan.view_name(target.id)
-        )?;
-        if target.indirections > 0 {
-            writeln!(output, "    var position = {position};")?;
-            for _ in 0..target.indirections {
-                writeln!(output, "    position += this.$[storage].u32(position);")?;
-            }
-            position = "position".into();
-        }
-        writeln!(
-            output,
-            "    result.$[rebind](this.$[storage], {position});\n  }}"
         )?;
     }
     if let Some(mutation) = &api.setter {
@@ -832,15 +825,11 @@ fn sequence_view(
             output,
             "  void operator []=(core.int index, {} value) {{\n    {}\n  }}",
             input_type(plan, mutation.value),
-            mutation::body(
-                plan,
-                mutation,
-                &format!(
-                    "({position}) + index * {}",
-                    plan.nodes[element].layout.size()
-                )
-            )
+            mutation::body(plan, mutation, &offset, None)
         )?;
+    }
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
     }
     indexed::fields(output, plan, node, element, &position)
 }
@@ -887,9 +876,6 @@ fn property(
     }
     if let Some(setter) = &api.setter {
         let mutation = &setter.mutation;
-        let guard = tag.map_or(String::new(), |tag| {
-            format!("if (this.$[storage].u32($[offset]) != {tag}) return; ")
-        });
         if !has_getter {
             writeln!(output)?;
         }
@@ -901,9 +887,19 @@ fn property(
         };
         writeln!(
             output,
-            "  {signature}({} value) {{\n    {guard}{}\n  }}",
+            "  {signature}({} value) {{\n    {}\n  }}",
             input_type(plan, mutation.value),
-            mutation::body(plan, mutation, &offset)
+            mutation::body(plan, mutation, &offset, tag.map(|tag| (tag, "$[offset]")))
+        )?;
+    }
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(
+            output,
+            plan,
+            getter,
+            &offset,
+            tag.map(|tag| (tag, "$[offset]")),
+            RebindSource::Field,
         )?;
     }
     Ok(())

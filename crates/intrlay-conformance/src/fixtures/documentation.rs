@@ -18,7 +18,7 @@ struct Documented {
     /// Position along the X axis, in metres.
     x: f32,
     /// An output value.
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     output: u32,
 }
 
@@ -72,7 +72,7 @@ struct Region {
 #[derive(Intrlay)]
 struct Sample {
     /// Measured position of this object.
-    #[intrlay(project = "f32", generate_component_accessors = true)]
+    #[intrlay(project = "f32", accessors(components = true))]
     position: Coordinates,
 }
 
@@ -98,10 +98,10 @@ struct ProjectedDocumentation {
     #[intrlay(project = "f32")]
     packed: Vec<Coordinates>,
     /// Samples read without constructing element views.
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     samples: Vec<Sample>,
     /// Statuses read without constructing variant views.
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     statuses: Vec<SampleStatus>,
 }
 

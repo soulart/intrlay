@@ -41,6 +41,7 @@ const CASES: &[Case] = &[
     Case {
         typescript_sources: &[
             "read.ts",
+            "reuse.ts",
             "shared.ts",
             "ranges.ts",
             "elements.ts",
@@ -56,6 +57,7 @@ const CASES: &[Case] = &[
             "inherited.ts",
             "correlated.ts",
             "correlated_enabled.ts",
+            "collection_policy.ts",
             "navigation.ts",
             "inactive.ts",
             "helper_requests.ts",
@@ -69,6 +71,7 @@ const CASES: &[Case] = &[
         ],
         python_sources: &[
             "read.py",
+            "reuse.py",
             "shared.py",
             "ranges.py",
             "elements.py",
@@ -84,6 +87,7 @@ const CASES: &[Case] = &[
             "inherited.py",
             "correlated.py",
             "correlated_enabled.py",
+            "collection_policy.py",
             "navigation.py",
             "inactive.py",
             "helper_requests.py",
@@ -97,6 +101,7 @@ const CASES: &[Case] = &[
         ],
         dart_sources: &[
             "read.dart",
+            "reuse.dart",
             "shared.dart",
             "ranges.dart",
             "elements.dart",
@@ -112,6 +117,7 @@ const CASES: &[Case] = &[
             "inherited.dart",
             "correlated.dart",
             "correlated_enabled.dart",
+            "collection_policy.dart",
             "navigation.dart",
             "inactive.dart",
             "helper_requests.dart",

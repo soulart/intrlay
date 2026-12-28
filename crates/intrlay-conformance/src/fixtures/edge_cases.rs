@@ -35,7 +35,7 @@ struct Zeroes {
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct NoAccessors {
     value: u32,
     values: Vec<u32>,
@@ -59,7 +59,7 @@ struct Projection {
     numeric: Projected,
     #[intrlay(project = "fields")]
     named: Projected,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     many: Vec<Point>,
     optional: Option<Box<Projected>>,
 }

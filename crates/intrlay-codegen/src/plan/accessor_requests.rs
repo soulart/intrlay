@@ -3,7 +3,7 @@
 //! Unioning the gates and families independently can invent an operation: a
 //! range-only reader plus an omitted value reader must not enable value reads.
 
-use intrlay_schema::{ApiGeneration, Exposure};
+use intrlay_schema::{ApiGeneration, ViewOptions};
 
 use super::{Field, Node, Options};
 
@@ -51,7 +51,9 @@ enum RequestTarget {
 struct RequestScope {
     context: ViewContextId,
     child: Option<ViewContextId>,
-    exposure: Exposure,
+    collection_view: bool,
+    indexed_fields: Option<bool>,
+    element_getter: bool,
     target: RequestTarget,
 }
 
@@ -84,6 +86,7 @@ impl AccessorRequest {
     pub fn inherit(mut self, parent: Self) -> Self {
         self.getters &= parent.getters;
         self.setters &= parent.setters;
+        self.rebind &= parent.rebind;
         self.inherit_helpers(parent);
         self
     }
@@ -97,14 +100,17 @@ impl AccessorRequest {
         }
     }
 
-    pub fn indexed(self) -> bool {
-        self.scope
-            .is_none_or(|scope| matches!(scope.exposure, Exposure::Indexed | Exposure::IndexedOnly))
+    pub fn indexed_fields(self) -> bool {
+        self.indexed_fields_override().unwrap_or(false)
     }
 
-    pub fn elements(self) -> bool {
-        self.scope
-            .is_none_or(|scope| scope.exposure != Exposure::IndexedOnly)
+    /// An explicit false overrides defaults supplied by a transparent wrapper.
+    pub fn indexed_fields_override(self) -> Option<bool> {
+        self.scope.and_then(|scope| scope.indexed_fields)
+    }
+
+    pub fn element_getter(self) -> bool {
+        self.scope.is_none_or(|scope| scope.element_getter)
     }
 
     fn on_view(self) -> bool {
@@ -179,17 +185,28 @@ impl Options {
         self.view_requests().any(|request| request.rebind)
     }
 
+    /// An array must remain navigable when this field or an inherited view
+    /// requests collection methods, including those of nested elements.
+    pub(super) fn needs_collection_view(&self) -> bool {
+        self.accessor_requests()
+            .any(|request| request.scope.is_some_and(|scope| scope.collection_view))
+    }
+
     pub(super) fn capture_requests(
         &mut self,
         parent: Option<&Self>,
         context: ViewContextId,
-        exposure: Exposure,
+        view: &ViewOptions,
     ) {
         let mut request = AccessorRequest::new(self);
         request.scope = Some(RequestScope {
             context,
             child: None,
-            exposure,
+            collection_view: parent.is_some()
+                && std::iter::successors(Some(view), |scope| scope.elements.as_deref())
+                    .any(|scope| scope.indexed_fields.is_some() || scope.element_getter.is_some()),
+            indexed_fields: view.indexed_fields,
+            element_getter: view.element_getter.unwrap_or(true),
             target: RequestTarget::View,
         });
         self.requests = Some(vec![parent.map_or(request, |parent| {
@@ -266,33 +283,40 @@ impl Options {
         }
     }
 
-    /// Projection-specific collection hints override only the named families.
-    pub(super) fn override_request_helpers(&mut self, hints: &Self) {
-        if self.requests.is_some() && hints.requests.is_some() {
-            // Apply each field's hints only to the child use reached by that
-            // field. Its read/write gates control the parent accessor, not the
-            // returned collection's API, so only helper choices are overridden.
-            self.requests = Some(
-                self.accessor_requests()
-                    .flat_map(|child| {
-                        hints
-                            .accessor_requests()
-                            .filter(move |&parent| child.follows(parent))
-                            .map(move |parent| AccessorRequest {
-                                components: parent.components.or(child.components),
-                                byte_ranges: parent.byte_ranges.or(child.byte_ranges),
-                                values: parent.values.or(child.values),
-                                ..child
-                            })
+    /// A folded wrapper has one field, but may occur under multiple policies.
+    /// Keep the field requests from the wrapper uses that reached this path.
+    pub(super) fn retain_owner_requests(&mut self, owner: &Self) {
+        if let (Some(requests), Some(owners)) = (&mut self.requests, &owner.requests) {
+            // The explicit export owns the wrapper's canonical API. A folded
+            // use reaches its inner value through a separate projection.
+            let exported = owners.iter().any(|request| request.on_view());
+            requests.retain(|field| {
+                field.on_view() == exported
+                    && owners.iter().any(|parent| {
+                        field.scope.map(|s| s.context) == parent.scope.map(|s| s.context)
                     })
-                    .collect(),
-            );
-            return;
+            });
         }
-        for request in self.requests.iter_mut().flatten() {
-            request.components = hints.component_accessors.or(request.components);
-            request.byte_ranges = hints.byte_range_accessors.or(request.byte_ranges);
-            request.values = hints.value_accessors.or(request.values);
+    }
+
+    /// Discovery resolved the helper defaults and child overrides together.
+    /// Select the matching uses without reapplying merged parent defaults.
+    pub(super) fn retain_child_requests(&mut self, parent: &Self) {
+        if let (Some(requests), Some(parents)) = (&mut self.requests, &parent.requests) {
+            requests.retain(|child| parents.iter().any(|&p| child.follows(p)));
+        }
+    }
+
+    /// Derive the collection's specialization and name from the same requests
+    /// used to emit its methods. Unrelated uses may need different helpers.
+    pub(super) fn resolve_collection_policy(&mut self) {
+        if let Some(requests) = &self.requests
+            && !requests.is_empty()
+        {
+            self.component_accessors = Some(requests.iter().any(|r| r.components.unwrap_or(false)));
+            self.byte_range_accessors =
+                Some(requests.iter().any(|r| r.byte_ranges.unwrap_or(false)));
+            self.value_accessors = Some(requests.iter().any(|r| r.values.unwrap_or(true)));
         }
     }
 }
@@ -326,15 +350,11 @@ pub fn indexed_requests<'a>(
     element: &'a Node,
     field: &'a Field,
 ) -> impl Iterator<Item = AccessorRequest> + 'a {
-    let indexed = matches!(
-        collection.options.exposure,
-        intrlay_schema::Exposure::Indexed | intrlay_schema::Exposure::IndexedOnly
-    );
     inherited_field_requests(element, field).flat_map(move |request| {
         collection
             .options
             .view_requests()
-            .filter(move |&parent| indexed && parent.indexed() && request.follows(parent))
+            .filter(move |&parent| parent.indexed_fields() && request.follows(parent))
             .map(move |parent| request.inherit(parent))
     })
 }

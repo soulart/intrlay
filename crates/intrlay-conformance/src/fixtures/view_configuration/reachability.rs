@@ -18,47 +18,27 @@ struct Item {
 struct NestedRanges {
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     nested: [[Point; 2]; 2],
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     records: [Item; 2],
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     primitives: [[f32; 2]; 2],
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     optional: [Option<Point>; 2],
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     numeric: [Numeric; 2],
 }
@@ -72,16 +52,13 @@ struct NumericLeaf {
 
 #[derive(Intrlay)]
 struct NestedComponents {
-    #[intrlay(
-        project = "flatten",
-        view(generate_value_accessors = false, generate_component_accessors = true,)
-    )]
+    #[intrlay(project = "flatten", view(accessors(value = false, components = true)))]
     items: [NumericLeaf; 2],
 }
 
 #[derive(Intrlay)]
 struct ReadPoint {
-    #[intrlay(view(generate_setters = false))]
+    #[intrlay(view(generate(setters = false)))]
     point: Point,
 }
 
@@ -89,58 +66,51 @@ struct ReadPoint {
 #[intrlay(transparent)]
 struct RangeItems(
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, byte_range = true)
     )]
     Vec<Item>,
 );
 
 #[derive(Intrlay)]
 struct UnusedIndexed {
-    #[intrlay(
-        project = "indexed_only",
-        view(
-            generate_getters = true,
-            generate_setters = false,
-            elements(generate_getters = false, generate_setters = true),
-        )
-    )]
+    #[intrlay(view(
+        indexed_fields = true,
+        element_getter = false,
+        generate(getters = true, setters = false),
+        elements(generate(getters = false, setters = true))
+    ))]
     items: Vec<Item>,
-    #[intrlay(
-        project = "indexed_only",
-        view(
-            generate_getters = true,
-            generate_setters = false,
-            elements(generate_getters = false, generate_setters = true),
-        )
-    )]
+    #[intrlay(view(
+        indexed_fields = true,
+        element_getter = false,
+        generate(getters = true, setters = false),
+        elements(generate(getters = false, setters = true))
+    ))]
     points: [Point; 2],
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, byte_range = true)
     )]
     ranges: Vec<Item>,
     #[intrlay(
-        project = "indexed_only",
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true
+        view(indexed_fields = true, element_getter = false),
+        accessors(value = false, byte_range = true)
     )]
     fixed_ranges: [Item; 2],
     wrapped_ranges: RangeItems,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_value_accessors = false, generate_byte_range_accessors = true)]
+#[intrlay(accessors(value = false, byte_range = true))]
 struct InheritedRanges {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<Item>,
 }
 
 #[derive(Intrlay)]
 struct UsedIndexed {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<Item>,
 }
 

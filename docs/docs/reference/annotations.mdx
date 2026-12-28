@@ -6,17 +6,20 @@ conflicting options, unsupported projections, duplicate tags, and generated-name
 collisions are reported during derive, extraction, or generation.
 
 For a complete first schema, start with the [drawing tutorial](../tutorial.mdx).
-This page describes individual controls and their effects:
+Rust uses nested groups and C++ uses dotted names. Both frontends accept
+the same binding options. Choose the scope according to which code you want
+to generate.
 
 | Goal | Annotation / reference |
 | --- | --- |
 | Avoid a wrapper object around one value | [`transparent`](#transparent-wrappers) |
-| Omit unused construction or accessors | [`create`, `generate_getters`, `generate_setters`, `generate_rebind`](#accessor-generation-and-construction) |
+| Omit unused construction or accessors | [`generate(...)`](#accessor-generation-and-construction) |
 | Configure child views from their parent | [`view(...)`](#child-view-configuration) |
+| Access a field by element index | [`view(indexed_fields = true)`](#indexed-field-access) |
 | Expose typed arrays or field accessors | [`project`](#projections) |
-| Add direct numeric-lane helpers | [`generate_component_accessors`](#numeric-component-accessors) |
-| Expose field storage without a child view | [`generate_byte_range_accessors`](#byte-range-accessors) |
-| Omit ordinary value accessors while retaining helpers | [`generate_value_accessors`](#choose-accessor-families) |
+| Add direct numeric-lane helpers | [`accessors(components = true)`](#numeric-component-accessors) |
+| Expose field storage without a child view | [`accessors(byte_range = true)`](#byte-range-accessors) |
+| Omit ordinary value accessors while retaining helpers | [`accessors(value = false)`](#choose-accessor-families) |
 | Rename a declaration | [`name` and target overrides](#target-options-and-names) |
 | Change naming conventions across a module | [Generation naming policy](naming.mdx) |
 | Assign an enum's encoded tag | [Enum tags](#enum-tags) |
@@ -85,21 +88,25 @@ remain supported.
 
 ## Accessor generation and construction
 
-`generate_getters`, `generate_setters`, `generate_rebind`, and `create` default to `true`.
+`generate(...)` selects operations on the current declaration. All four
+options default to `true`.
+
+| Option | Effect when disabled | Targets |
+| --- | --- | --- |
+| `create` | Omit public size calculation and construction factories for this type | All |
+| `getters` | Omit value getters and read helpers | TypeScript, Python, Dart |
+| `setters` | Omit setters and replacement methods | TypeScript, Python, Dart |
+| `rebind` | Omit [view reuse](../concepts/storage.mdx#reuse-a-view) methods | TypeScript, Python, Dart |
+
+For example, an application that only reads incoming frames can omit their
+factories and setters.
 
 ```rust title="Rust"
 #[derive(intrlay::Intrlay)]
-#[intrlay(generate_setters = false, create = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct IncomingFrame {
     timestamp: u64,
     positions: Vec<[f32; 3]>,
-}
-
-#[derive(intrlay::Intrlay)]
-struct Command {
-    #[intrlay(generate_setters = false)]
-    request_id: u32,
-    value: f32,
 }
 ```
 
@@ -109,36 +116,17 @@ struct Command {
 #include <cstdint>
 #include <vector>
 
-struct INTRLAY(generate_setters = false, create = false) IncomingFrame {
+struct INTRLAY(generate.create = false, generate.setters = false) IncomingFrame {
     std::uint64_t timestamp;
     std::vector<std::array<float, 3>> positions;
 };
-
-struct INTRLAY() Command {
-    std::uint32_t request_id INTRLAY(generate_setters = false);
-    float value;
-};
 ```
 
-- `generate_getters = false` omits value getters and read helpers that would
-  require generated code in TypeScript, Python, and Dart.
-- `generate_setters = false` omits setters and mutation helpers that would
-  require generated code in those same three targets.
-- `generate_rebind = false` omits [view reuse](../concepts/storage.mdx#reuse-a-view)
-  in those three targets. Ordinary getters and setters remain available.
-- `create = false` omits public size calculation and construction factories in
-  every target. It is a container option, not a field or variant option.
+`create` applies only to types. Rust, C++, and C# keep their complete accessor
+APIs. Explicit accessor settings scoped to those three targets are rejected.
 
-Getter/setter options reduce emitted code; they do not define access permissions.
-Rust, C++, and C# always generate their complete accessor APIs, regardless of
-common getter/setter options. Explicit getter/setter options scoped to these
-three languages are rejected. `create` is independent of this distinction.
-
-Returned numeric arrays retain their normal mutation APIs.
-Field options control the accessor on the containing view;
-[`view(...)`](#child-view-configuration) supplies defaults for the returned child
-view. A navigation getter may still be emitted when it is needed to reach writable
-contents; its result remains an ordinary view.
+These options reduce generated code. A getter may remain when callers need it
+to reach writable contents. Returned numeric arrays keep their mutation APIs.
 
 Rust shared borrows, C++ const storage, C# readonly views, and Python immutable
 backing buffers still obey their language's storage rules. Accessor generation
@@ -166,20 +154,22 @@ optional wrapper is absent; they do not allocate that missing payload. For examp
 `Option<u32>` can switch between `None` and `Some`, while `Option<Box<u32>>` can
 update an existing integer without adding or removing the box.
 
-Types can expose replacement methods even with `create = false`. Construction
+Types can expose replacement methods even with `generate(create = false)`. Construction
 can initialize every field, and a constructible parent can initialize a child
 that has no standalone construction factory. Replacing an entire parent value
 does not require generating setters on each of its children's fields.
 
 TypeScript, Python, and Dart omit `Input` and View declarations that no generated
 API needs. Construction and replacement retain the inputs required by nested
-types, even when those types have `create = false`. Enum tag constants remain
+types, even when those types have `generate(create = false)`. Enum tag constants remain
 available for readers.
 
 ### Child view configuration
 
-`view(...)` sets accessor defaults for nested values in TypeScript, Python, and
-Dart. A field's direct options control its accessor on the parent:
+Field options select methods on the parent. `view(...)` configures the
+returned view. For example, these declarations keep the getter for `position`
+and omit both `FrameView.setPosition` and the setters for `PointView.x` and
+`PointView.y` in TypeScript.
 
 ```rust title="Rust"
 #[derive(intrlay::Intrlay)]
@@ -187,7 +177,7 @@ struct Point { x: f32, y: f32 }
 
 #[derive(intrlay::Intrlay)]
 struct Frame {
-    #[intrlay(generate_setters = false, view(generate_setters = false))]
+    #[intrlay(generate(setters = false), view(generate(setters = false)))]
     position: Point,
 }
 ```
@@ -198,36 +188,38 @@ struct Frame {
 struct Point { float x, y; };
 
 struct INTRLAY() Frame {
-    INTRLAY(generate_setters = false, view.generate_setters = false)
+    INTRLAY(generate.setters = false, view.generate.setters = false)
     Point position;
 };
 ```
 
-In TypeScript output, the outer option omits `FrameView.setPosition`; the view
-option omits `PointView`'s `x` and `y` setters.
+A type's `view(...)` supplies defaults for child views. A field can override
+these defaults for the view it returns. Within that view, `generate(getters = false)`
+or `generate(setters = false)` applies to all fields. For example, a field in
+`Point` cannot re-enable its setter when `Frame.position` requests
+`view(generate(setters = false))`.
 
-On a type, `view(...)` supplies defaults for all child values. A field-level
-`view(...)` overrides inherited settings; explicit accessor options on a child
-field take precedence for that field. It accepts `generate_getters`,
-`generate_setters`, `generate_rebind`, and the [accessor-family options](#choose-accessor-families).
+Use `elements(...)` once per array or sequence level. `Option` and `Box`
+preserve the current level.
 
-| Scope | Rust annotation option | C++ annotation option |
+| Scope | Rust | C++ |
 | --- | --- | --- |
-| Collection elements | `view(elements(generate_setters = false))` | `view.elements.generate_setters = false` |
-| One target | `typescript(view(generate_setters = false))` | `typescript.view.generate_setters = false` |
+| Collection elements | `view(elements(generate(setters = false)))` | `view.elements.generate.setters = false` |
+| One target | `typescript(view(generate(setters = false)))` | `typescript.view.generate.setters = false` |
 
-Nest `elements` once per array or sequence level; `Option` and `Box` preserve the
-current level. Target filters also accept `python` and `dart`.
+On a collection field such as `points: Vec<Point>`, choose the scope of
+[view reuse](../concepts/storage.mdx#reuse-a-view) independently.
 
-Compatible uses share one View containing their requested APIs. Explicitly
-exporting the child also requests its declared API. These options reduce
-generated code; they do not create readonly views.
+| Omit | Rust | C++ |
+| --- | --- | --- |
+| Parent's `getPointsInto` | `generate(rebind = false)` | `generate.rebind = false` |
+| Collection's `rebind` and `getInto` | `view(generate(rebind = false))` | `view.generate.rebind = false` |
 
-On a type, `generate_rebind` controls its own View. On a field, it is shorthand
-for `view(generate_rebind = ...)`. For example, `#[intrlay(generate_rebind = false)]`
-on `points: Vec<Point>` keeps ordinary element access and skips requesting
-`rebind` and `getInto` (`get_into` in Python). A collection gets `getInto` when
-a use requests both element access and reuse, and its element View has `rebind`.
+A reusable getter needs a use that requests both reading and reuse, and a
+destination that supports `rebind`.
+
+Compatible views share the operations requested by all reachable uses.
+Exporting the child also requests its declared API.
 
 ## Target options and names
 
@@ -236,7 +228,7 @@ on the same declaration, independently of annotation order:
 
 ```rust title="Rust"
 #[derive(intrlay::Intrlay)]
-#[intrlay(generate_setters = false, typescript(generate_setters = true))]
+#[intrlay(generate(setters = false), typescript(generate(setters = true)))]
 struct Reading {
     #[intrlay(name = "sample_value", csharp(name = "SampleValue"))]
     value: f32,
@@ -248,7 +240,7 @@ C++ uses dotted target options:
 ```cpp title="C++"
 #include <intrlay/annotations.hpp>
 
-struct INTRLAY(generate_setters = false, typescript.generate_setters = true) Reading {
+struct INTRLAY(generate.setters = false, typescript.generate.setters = true) Reading {
     float value INTRLAY(name = "sample_value", csharp.name = "SampleValue");
 };
 ```
@@ -279,17 +271,15 @@ type identity.
 
 ## Projections
 
-`project` is a common field/type option for languages without value types:
-TypeScript, Python, and Dart. It reduces reference-object creation without
-changing the encoded layout. Rust, C++, and C# keep their structural APIs and
-ignore this option.
+`project` selects how a type or field is represented in TypeScript, Python,
+and Dart. Place it directly on the declaration, outside `view(...)` and any
+target prefix. It can affect both inputs and returned values. Wire layout
+and the structural APIs in Rust, C++, and C# stay the same.
 
 | Option | API |
 | --- | --- |
 | `project = "fields"` | Structural views with named fields and typed elements |
 | `project = "flatten"` | Direct accessors for the leaves of inline records, tuples, and fixed arrays |
-| `project = "indexed"` | Record or variant-field access by element index alongside ordinary element access |
-| `project = "indexed_only"` | Indexed field access without a whole-element getter |
 | `project = "f32"` | Packed numeric input and view over all scalar lanes and padding |
 
 For example:
@@ -399,11 +389,11 @@ original nested type:
   accessors refer to the layout on their containing declaration.
 - Indexed collection views retain element and variant descriptions. Their field
   accessors keep the original field documentation and source path, including when
-  `indexed_only` omits the element View.
+  `view(element_getter = false)` omits the element getter.
 
 These descriptions are emitted as JSDoc in TypeScript, docstrings in Python, and
 documentation comments in Dart. They remain available when construction inputs
-are omitted with `create = false`.
+are omitted with `generate(create = false)`.
 
 ### Flatten inline fields
 
@@ -446,19 +436,18 @@ typed nested views.
 
 ### Indexed field access
 
-TypeScript, Python, and Dart record collections use ordinary element views by
-default. An explicit indexed projection adds helpers such as `getX(index)` and
-`setX(index, value)` to avoid constructing an element view. Rust, C++, and C# use
-typed element views and do not generate these field helpers.
+In TypeScript, Python, and Dart, two independent options control reads from
+a collection view.
 
-`project = "indexed"` requests ordinary element access alongside these helpers.
-`project = "indexed_only"` requests the helpers without a whole-element getter
-(`get(index)` in TypeScript and indexing in Python/Dart). Both projections apply to fixed or variable
-arrays of non-transparent records, tuples, or payload enums. Scalars, payload-free enums,
-and optional elements have no fields to expose, so applying either projection to
-them is an error.
-Fixed-shape element replacement remains available
-when setters are enabled; Python's element iterator is omitted with its getter.
+| Option | Default | Operation |
+| --- | --- | --- |
+| `view(indexed_fields = true)` | `false` | Access fields directly with methods such as `getX(index)` |
+| `view(element_getter = true)` | `true` | Read whole elements with `get(index)` or indexing. Enables `getInto` when available and iteration in Python |
+
+Indexed fields require a fixed array or sequence of non-transparent records,
+tuples, or payload enums. Enable them when a loop needs only a few fields.
+Whole-element replacement remains available for fixed-size values when
+setters are enabled.
 
 Payload enums also expose `getTag(index)` and variant-prefixed helpers, such as
 `getMovePosition(index)` and `setMovePosition(index, value)`. Each payload helper
@@ -468,25 +457,8 @@ Python and Dart wrap nullable active payloads in `Some` to distinguish them from
 inactive variants. Component helpers use the same tag guard. Field setters do not
 change the active variant.
 
-With `generate_getters = false`, an indexed navigation getter is still emitted
-for writable nested contents, just as for an ordinary field. For example,
-`getValues(index)` can return a numeric array for mutation without generating
-the whole-element `get(index)` or getters for scalar fields.
-
-Compatible uses of the same collection type share one generated View, containing
-the union of their requested operations:
-
-| Reachable uses | Shared collection API |
-| --- | --- |
-| Default or `fields` only | Element access |
-| `indexed_only` only | Indexed field access |
-| `indexed`, or element access together with `indexed_only` | Both |
-
-For example, `Vec<Item>` fields using `indexed` and `indexed_only` both return
-`IntrlaySequenceOfItemView`; there are no separate `Indexed` or `IndexedOnly`
-classes. The getter is omitted only when no reachable use needs it. Fields used
-only for encoding do not request accessors. Numeric projections and differing
-numeric-component helper policies retain their own representations.
+To request only indexed field reads, enable `indexed_fields` and disable
+`element_getter`.
 
 ```rust title="Rust"
 #[derive(intrlay::Intrlay)]
@@ -494,7 +466,7 @@ struct Item { id: u32, position: [f32; 3] }
 
 #[derive(intrlay::Intrlay)]
 struct Batch {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<Item>,
 }
 ```
@@ -502,16 +474,15 @@ struct Batch {
 ```cpp title="C++"
 struct Item { std::uint32_t id; std::array<float, 3> position; };
 struct INTRLAY() Batch {
-    INTRLAY(project = "indexed_only") std::vector<Item> items;
+    INTRLAY(view.indexed_fields = true, view.element_getter = false)
+    std::vector<Item> items;
 };
 ```
 
-The reference-language collection exposes `getId(index)` and `getPosition(index)`
-(snake case in Python). When this is the only collection use, there is no element
-getter. A nested `ItemView` is emitted only if an export or another
-generated accessor makes it reachable. Encoding retains `ItemInput` and its writer
-when needed. An explicit export keeps the standalone View available. Rust, C++,
-and C# retain their ordinary typed element access.
+The collection exposes `getId(index)` and `getPosition(index)` (snake case
+in Python). If another reachable field requests whole elements, both fields
+share one collection view with both APIs. The generator keeps `ItemInput`
+when encoding needs it, even if no accessor returns `ItemView`.
 
 Indexed field helpers are unchecked. The caller must supply an integer index
 with `0 <= index < count`, normally in a loop bounded by the collection length.
@@ -523,7 +494,7 @@ Python's `IndexError` for an invalid index.
 
 ### Numeric component accessors
 
-`generate_component_accessors = true` adds direct lane helpers such as
+`accessors(components = true)` adds direct lane helpers such as
 `getPositionComponent(component)` and `setPositionComponent(component, value)`
 to ordinary views in TypeScript and Dart; Python uses snake case. Indexed
 collections add an `index` parameter before `component`. The option defaults
@@ -533,33 +504,33 @@ views and explicit numeric struct projections require this opt-in.
 ```rust title="Rust"
 #[derive(intrlay::Intrlay)]
 struct Item {
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     position: [f32; 3],
 }
 
 #[derive(intrlay::Intrlay)]
 struct Batch {
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     items: Vec<Item>,
 }
 ```
 
 ```cpp title="C++"
 struct Item {
-    INTRLAY(generate_component_accessors = true) std::array<float, 3> position;
+    INTRLAY(accessors.components = true) std::array<float, 3> position;
 };
 
 struct INTRLAY() Batch {
-    INTRLAY(project = "indexed") std::vector<Item> items;
+    INTRLAY(view.indexed_fields = true) std::vector<Item> items;
 };
 ```
 
-Collection helpers require `project = "indexed"` or `"indexed_only"`. In both
+Collection helpers require `view(indexed_fields = true)`. In both
 ordinary and indexed views, the field must expose a numeric view, either by
 default or through `project`.
 The option can also supply a default on the element record or collection field;
-a field's explicit value takes precedence. `generate_getters` and
-`generate_setters` still gate the corresponding methods. Numeric projection alone
+a field's explicit value takes precedence. The `getters` and `setters` flags
+in `generate(...)` gate the corresponding methods. Numeric projection alone
 changes the returned representation without adding these helpers. `flatten`
 instead generates separately named leaf accessors, such as `position0`.
 
@@ -571,7 +542,7 @@ box or sequence's relative pointer without allocating a wrapper.
 
 ### Byte range accessors
 
-`generate_byte_range_accessors = true` exposes a field's wire storage range.
+`accessors(byte_range = true)` exposes a field's wire storage range.
 It works with any field type and does not depend on numeric projection. Ordinary
 views expose `fieldByteOffset` and `fieldByteLength`; indexed collections expose
 `getFieldByteOffset(index)` and `getFieldByteLength(index)`. Python uses snake case.
@@ -594,7 +565,7 @@ Indexed helpers require an in-range index, as other indexed field APIs do.
 
 ### Choose accessor families
 
-`generate_value_accessors` defaults to `true`. Set it to `false` to omit ordinary
+Ordinary value accessors are enabled by default. Use `accessors(value = false)` to omit ordinary
 value getters and setters while retaining explicitly enabled
 component and byte range helpers. Construction inputs and encoded layouts are
 unchanged. Navigation to an indexed collection remains available so its helpers
@@ -606,9 +577,7 @@ the selected policy.
 struct Transform {
     #[intrlay(
         project = "f32",
-        generate_value_accessors = false,
-        generate_component_accessors = true,
-        generate_byte_range_accessors = true,
+        accessors(value = false, components = true, byte_range = true),
     )]
     matrix: [f32; 16],
 }
@@ -616,8 +585,8 @@ struct Transform {
 
 ```cpp title="C++"
 struct INTRLAY() Transform {
-    INTRLAY(project = "f32", generate_value_accessors = false,
-            generate_component_accessors = true, generate_byte_range_accessors = true)
+    INTRLAY(project = "f32", accessors.value = false,
+            accessors.components = true, accessors.byte_range = true)
     std::array<float, 16> matrix;
 };
 ```
@@ -630,22 +599,10 @@ transform.setMatrixComponent(12, 4);
 // Read the matrix directly from its byte range.
 ```
 
-The options apply to TypeScript, Python, and Dart. Common settings provide
-defaults; language-specific settings override them:
-
-```rust
-#[intrlay(
-    generate_byte_range_accessors = true,
-    typescript(generate_value_accessors = false),
-    python(generate_byte_range_accessors = false),
-)]
-```
-
-The C++ frontend accepts the corresponding `typescript.generate_value_accessors`
-and `python.generate_byte_range_accessors` options. Field settings take precedence
-over containing-record or collection defaults. `generate_getters` and
-`generate_setters` still gate every selected accessor family; byte ranges are
-getters. Native value-type targets retain their complete APIs.
+Field-level `accessors(...)` settings override record or collection defaults
+for the selected families. A target can also select its own helpers with `typescript(accessors(value = false))` in Rust
+or `typescript.accessors.value = false` in C++. The `generate` group gates
+all selected families. Byte ranges require getters.
 
 ## Enum tags
 
@@ -763,7 +720,7 @@ accessors differ from C++ whole-payload alternatives. The
 [C++ guide](../languages/cpp.mdx#use-generated-views) shows both forms. API names
 do not participate in the byte layout, and renaming an alternative keeps its tag.
 
-Variant `generate_getters`/`generate_setters` options control emitted payload
+A variant can use `generate(getters = false)` or `generate(setters = false)` to omit payload
 accessors in TypeScript, Python, and Dart. Variant names can be customized
 without changing tags.
 

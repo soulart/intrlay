@@ -1,18 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clang::{Entity, EntityKind};
-use intrlay_schema::{Exposure, Language, Scalar, TargetOptions, ViewOptions};
+use intrlay_schema::{
+    Language, TargetOptions,
+    annotations::{self, Scope},
+};
 
 use crate::FrontendError;
-
-const LANGUAGES: [Language; 6] = [
-    Language::Rust,
-    Language::Cpp,
-    Language::TypeScript,
-    Language::CSharp,
-    Language::Python,
-    Language::Dart,
-];
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Annotation {
@@ -60,7 +54,17 @@ impl Annotation {
                     .map_or((option, "true"), |(key, value)| {
                         (key.trim(), value.trim().trim_matches('"'))
                     });
-                let (language, key) = option_key(scope, key)?;
+                let (language, key) = option_key(key)?;
+                let binding_scope = match scope {
+                    EntityKind::TypeAliasDecl | EntityKind::TypedefDecl
+                        if key != "name" || language.is_some() =>
+                    {
+                        return Err(FrontendError(format!("{key} is not supported on an alias")));
+                    }
+                    EntityKind::FieldDecl => Scope::Field,
+                    EntityKind::EnumConstantDecl => Scope::Variant,
+                    _ => Scope::Container,
+                };
                 if !seen.insert((language, key.to_owned())) {
                     return Err(FrontendError(format!(
                         "duplicate or conflicting {key} annotation"
@@ -69,7 +73,7 @@ impl Annotation {
                 if language.is_none() {
                     match key {
                         "name" => result.name = Some(value.into()),
-                        "align" => {
+                        "align" if binding_scope == Scope::Container => {
                             let alignment: usize = value.parse().map_err(|error| {
                                 FrontendError(format!("invalid alignment: {error}"))
                             })?;
@@ -81,7 +85,10 @@ impl Annotation {
                             result.alignment = Some(alignment);
                             continue;
                         }
-                        "transparent" => {
+                        "transparent"
+                            if binding_scope == Scope::Container
+                                && scope != EntityKind::EnumDecl =>
+                        {
                             result.transparent = boolean(value)?;
                             continue;
                         }
@@ -93,42 +100,31 @@ impl Annotation {
                 } else {
                     &mut common
                 };
-                parse_option(target, key, value)?;
-            }
-        }
-        // Language-specific annotations override common defaults independent of order.
-        for language in LANGUAGES {
-            let target = result.targets.entry(language).or_default();
-            target.name = target.name.take().or_else(|| common.name.clone());
-            if !language.has_value_types() {
-                target.exposure = common.exposure;
-            }
-            if language.supports_accessor_generation() {
-                target.generate_getters = target.generate_getters.or(common.generate_getters);
-                target.generate_setters = target.generate_setters.or(common.generate_setters);
-                target.generate_rebind = target.generate_rebind.or(common.generate_rebind);
-                target.generate_component_accessors = target
-                    .generate_component_accessors
-                    .or(common.generate_component_accessors);
-                target.generate_byte_range_accessors = target
-                    .generate_byte_range_accessors
-                    .or(common.generate_byte_range_accessors);
-                target.generate_value_accessors = target
-                    .generate_value_accessors
-                    .or(common.generate_value_accessors);
-                if let Some(defaults) = &common.view {
-                    let mut view = defaults.clone();
-                    if let Some(overrides) = &target.view {
-                        view.override_with(overrides);
+                match key {
+                    "name" => target.name = Some(value.into()),
+                    "project" if language.is_some() => {
+                        return Err(FrontendError(
+                            "project is a common option; omit the language prefix".into(),
+                        ));
                     }
-                    target.view = Some(view);
+                    "project" if binding_scope != Scope::Variant => {
+                        target.exposure =
+                            Some(annotations::projection(value).map_err(FrontendError)?);
+                    }
+                    _ => {
+                        annotations::set_flag(
+                            target,
+                            binding_scope,
+                            language,
+                            key,
+                            boolean(value)?,
+                        )
+                        .map_err(FrontendError)?;
+                    }
                 }
             }
-            target.create = target.create.or(common.create);
         }
-        result
-            .targets
-            .retain(|_, value| *value != TargetOptions::default());
+        annotations::resolve_targets(&common, &mut result.targets);
         Ok(result)
     }
 
@@ -170,151 +166,20 @@ impl Annotation {
     }
 }
 
-/// Resolve the target and normalize field shorthand before checking duplicates.
-fn option_key(scope: EntityKind, key: &str) -> Result<(Option<Language>, &str), FrontendError> {
-    let (language, key) = match key.split_once('.') {
-        Some(("view", _)) | None => (None, key),
-        Some((language, key)) => (Some(parse_language(language)?), key),
-    };
-    let key = if scope == EntityKind::FieldDecl && key == "generate_rebind" {
-        "view.generate_rebind"
-    } else {
-        key
-    };
-    check_scope(scope, key, language)?;
-    Ok((language, key))
-}
-
-fn parse_language(value: &str) -> Result<Language, FrontendError> {
-    match value {
-        "rust" => Ok(Language::Rust),
-        "cpp" => Ok(Language::Cpp),
-        "typescript" => Ok(Language::TypeScript),
-        "csharp" => Ok(Language::CSharp),
-        "python" => Ok(Language::Python),
-        "dart" => Ok(Language::Dart),
-        _ => Err(FrontendError(format!("unknown target language: {value}"))),
+/// Attribute paths begin with an optional language prefix.
+fn option_key(key: &str) -> Result<(Option<Language>, &str), FrontendError> {
+    match key.split_once('.') {
+        Some(("view" | "generate" | "accessors", _)) | None => Ok((None, key)),
+        Some((prefix, key)) => annotations::language(prefix)
+            .map(|language| (Some(language), key))
+            .ok_or_else(|| FrontendError(format!("unknown target language: {prefix}"))),
     }
-}
-
-fn parse_option(target: &mut TargetOptions, key: &str, value: &str) -> Result<(), FrontendError> {
-    if let Some(key) = key.strip_prefix("view.") {
-        return parse_view(target.view.get_or_insert_default(), key, value);
-    }
-    match key {
-        "name" => target.name = Some(value.into()),
-        "generate_getters" => target.generate_getters = Some(boolean(value)?),
-        "generate_setters" => target.generate_setters = Some(boolean(value)?),
-        "generate_rebind" => target.generate_rebind = Some(boolean(value)?),
-        "generate_component_accessors" => {
-            target.generate_component_accessors = Some(boolean(value)?);
-        }
-        "generate_byte_range_accessors" => {
-            target.generate_byte_range_accessors = Some(boolean(value)?);
-        }
-        "generate_value_accessors" => target.generate_value_accessors = Some(boolean(value)?),
-        "create" => target.create = Some(boolean(value)?),
-        "project" => target.exposure = Some(projection(value)?),
-        _ => return Err(FrontendError(format!("unknown Intrlay annotation: {key}"))),
-    }
-    Ok(())
-}
-
-fn parse_view(view: &mut ViewOptions, key: &str, value: &str) -> Result<(), FrontendError> {
-    if let Some(key) = key.strip_prefix("elements.") {
-        return parse_view(view.elements.get_or_insert_default(), key, value);
-    }
-    let destination = match key {
-        "generate_getters" => &mut view.generate_getters,
-        "generate_setters" => &mut view.generate_setters,
-        "generate_rebind" => &mut view.generate_rebind,
-        "generate_component_accessors" => &mut view.generate_component_accessors,
-        "generate_byte_range_accessors" => &mut view.generate_byte_range_accessors,
-        "generate_value_accessors" => &mut view.generate_value_accessors,
-        _ => return Err(FrontendError(format!("unknown view option: {key}"))),
-    };
-    *destination = Some(boolean(value)?);
-    Ok(())
-}
-
-fn projection(value: &str) -> Result<Exposure, FrontendError> {
-    Ok(match value {
-        "fields" => Exposure::Fields,
-        "flatten" => Exposure::Flatten,
-        "indexed" => Exposure::Indexed,
-        "indexed_only" => Exposure::IndexedOnly,
-        _ => Exposure::TypedArray(match value {
-            "i8" => Scalar::I8,
-            "u8" => Scalar::U8,
-            "i16" => Scalar::I16,
-            "u16" => Scalar::U16,
-            "i32" => Scalar::I32,
-            "u32" => Scalar::U32,
-            "i64" => Scalar::I64,
-            "u64" => Scalar::U64,
-            "f32" => Scalar::F32,
-            "f64" => Scalar::F64,
-            _ => {
-                return Err(FrontendError(format!(
-                    "unsupported projection: {value}; expected fields, flatten, indexed, indexed_only, or a numeric scalar (i8, u8, i16, u16, i32, u32, i64, u64, f32, f64)"
-                )));
-            }
-        }),
-    })
 }
 
 fn boolean(value: &str) -> Result<bool, FrontendError> {
     value
         .parse()
         .map_err(|error| FrontendError(format!("invalid boolean: {error}")))
-}
-
-fn check_scope(
-    scope: EntityKind,
-    key: &str,
-    language: Option<Language>,
-) -> Result<(), FrontendError> {
-    if (key.starts_with("view.")
-        || matches!(
-            key,
-            "generate_getters"
-                | "generate_setters"
-                | "generate_rebind"
-                | "generate_component_accessors"
-                | "generate_byte_range_accessors"
-                | "generate_value_accessors"
-        ))
-        && language.is_some_and(|language| !language.supports_accessor_generation())
-    {
-        return Err(FrontendError(
-            "accessor generation options apply only to typescript, python, and dart".into(),
-        ));
-    }
-    if key == "project" && language.is_some() {
-        return Err(FrontendError(
-            "project is a common option; omit the language prefix".into(),
-        ));
-    }
-    let valid = match scope {
-        // Aliases export concrete instantiations; they do not define new types.
-        EntityKind::TypeAliasDecl | EntityKind::TypedefDecl => key == "name" && language.is_none(),
-        EntityKind::FieldDecl => !matches!(key, "align" | "transparent" | "create"),
-        EntityKind::EnumConstantDecl => {
-            key.starts_with("view.")
-                || matches!(
-                    key,
-                    "name" | "generate_getters" | "generate_setters" | "generate_value_accessors"
-                )
-        }
-        EntityKind::EnumDecl => key != "transparent",
-        _ => true,
-    };
-    if !valid {
-        return Err(FrontendError(format!(
-            "{key} is not supported at this annotation location"
-        )));
-    }
-    Ok(())
 }
 
 /// Commas inside strings or nested options do not separate outer options.
@@ -359,27 +224,38 @@ fn split_options(text: &str) -> Result<Vec<&str>, FrontendError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use intrlay_schema::{Exposure, Scalar};
+
+    const LANGUAGES: [Language; 6] = [
+        Language::Rust,
+        Language::Cpp,
+        Language::TypeScript,
+        Language::CSharp,
+        Language::Python,
+        Language::Dart,
+    ];
 
     #[test]
     fn language_options_override_defaults_in_any_order() -> Result<(), FrontendError> {
         for language in ["typescript", "python", "dart"] {
             for text in [
                 format!(
-                    "intrlay:{language}.name=custom,name=common,{language}.generate_setters=true,generate_setters=false"
+                    "intrlay:{language}.name=custom,name=common,{language}.generate.setters=true,generate.setters=false"
                 ),
                 format!(
-                    "intrlay:name=common,generate_setters=false,{language}.name=custom,{language}.generate_setters=true"
+                    "intrlay:name=common,generate.setters=false,{language}.name=custom,{language}.generate.setters=true"
                 ),
             ] {
                 let annotation =
                     Annotation::parse_text([text.as_str()].into_iter(), EntityKind::StructDecl)?;
-                let options = &annotation.targets[&parse_language(language)?];
+                let options = &annotation.targets[&annotations::language(language)
+                    .ok_or_else(|| FrontendError(language.into()))?];
                 assert_eq!(options.name.as_deref(), Some("custom"));
                 assert_eq!(options.generate_setters, Some(true));
             }
         }
         for language in ["typescript", "python", "dart"] {
-            for option in ["generate_byte_range_accessors", "generate_value_accessors"] {
+            for option in ["accessors.byte_range", "accessors.value"] {
                 for text in [
                     format!("intrlay:{language}.{option}=true,{option}=false"),
                     format!("intrlay:{option}=false,{language}.{option}=true"),
@@ -388,12 +264,19 @@ mod tests {
                         Annotation::parse_text([text.as_str()].into_iter(), EntityKind::FieldDecl)?;
                     for target in [Language::TypeScript, Language::Python, Language::Dart] {
                         let options = &annotation.targets[&target];
-                        let actual = if option == "generate_value_accessors" {
+                        let actual = if option == "accessors.value" {
                             options.generate_value_accessors
                         } else {
                             options.generate_byte_range_accessors
                         };
-                        assert_eq!(actual, Some(target == parse_language(language)?));
+                        assert_eq!(
+                            actual,
+                            Some(
+                                target
+                                    == annotations::language(language)
+                                        .ok_or_else(|| FrontendError(language.into()))?
+                            )
+                        );
                     }
                 }
             }
@@ -404,7 +287,7 @@ mod tests {
     #[test]
     fn common_accessor_options_apply_only_to_reference_targets() -> Result<(), FrontendError> {
         let annotation = Annotation::parse_text(
-            ["intrlay:generate_getters=false,generate_setters=false,generate_component_accessors=true,generate_byte_range_accessors=true,generate_value_accessors=false"].into_iter(),
+            ["intrlay:generate.getters=false,generate.setters=false,accessors.components=true,accessors.byte_range=true,accessors.value=false"].into_iter(),
             EntityKind::StructDecl,
         )?;
         for language in LANGUAGES {
@@ -433,7 +316,7 @@ mod tests {
     #[test]
     fn view_options_merge_languages_and_preserve_element_scopes() -> Result<(), FrontendError> {
         let annotation = Annotation::parse_text([
-            "intrlay:view.generate_setters=false,typescript.view.generate_setters=true,view.elements.generate_byte_range_accessors=true,python.view.elements.generate_byte_range_accessors=false",
+            "intrlay:view.generate.setters=false,typescript.view.generate.setters=true,view.elements.accessors.byte_range=true,python.view.elements.accessors.byte_range=false",
         ].into_iter(), EntityKind::FieldDecl)?;
         for language in LANGUAGES {
             if !language.supports_accessor_generation() {
@@ -458,9 +341,9 @@ mod tests {
     }
 
     #[test]
-    fn field_rebind_is_a_child_view_request() -> Result<(), FrontendError> {
+    fn field_and_child_generation_are_independent() -> Result<(), FrontendError> {
         let annotation = Annotation::parse_text(
-            ["intrlay:generate_rebind=false,dart.view.generate_rebind=true,view.elements.generate_rebind=true"].into_iter(),
+            ["intrlay:generate.rebind=false,view.generate.rebind=true,view.indexed_fields=true,view.element_getter=false,dart.view.element_getter=true"].into_iter(),
             EntityKind::FieldDecl,
         )?;
         for language in LANGUAGES {
@@ -468,19 +351,15 @@ mod tests {
                 assert!(!annotation.targets.contains_key(&language));
                 continue;
             }
-            let Some(view) = &annotation.targets[&language].view else {
+            let target = &annotation.targets[&language];
+            assert_eq!(target.generate_rebind, Some(false));
+            let Some(view) = &target.view else {
                 panic!("view options expected");
             };
-            assert_eq!(view.generate_rebind, Some(language == Language::Dart));
-            assert_eq!(view.for_elements().generate_rebind, Some(true));
+            assert_eq!(view.generate_rebind, Some(true));
+            assert_eq!(view.indexed_fields, Some(true));
+            assert_eq!(view.element_getter, Some(language == Language::Dart));
         }
-        assert!(
-            Annotation::parse_text(
-                ["intrlay:view.generate_rebind=false,generate_rebind=true"].into_iter(),
-                EntityKind::FieldDecl,
-            )
-            .is_err()
-        );
         Ok(())
     }
 
@@ -489,8 +368,6 @@ mod tests {
         for (value, exposure) in [
             ("fields", Exposure::Fields),
             ("flatten", Exposure::Flatten),
-            ("indexed", Exposure::Indexed),
-            ("indexed_only", Exposure::IndexedOnly),
             ("f32", Exposure::TypedArray(Scalar::F32)),
         ] {
             for scope in [EntityKind::StructDecl, EntityKind::FieldDecl] {
@@ -511,9 +388,14 @@ mod tests {
     #[test]
     fn rejects_ignored_or_conflicting_options() {
         for text in [
-            "intrlay:generate_setters=false,generate_setters=true",
-            "intrlay:cpp.generate_rebind=false",
-            "intrlay:project=fields,project=indexed",
+            "intrlay:generate.setters=false,generate.setters=true",
+            "intrlay:cpp.generate.rebind=false",
+            "intrlay:project=fields,project=flatten",
+            "intrlay:project=indexed",
+            "intrlay:project=indexed_only",
+            "intrlay:view.generate.create=false",
+            "intrlay:view.indexed_fields=true,view.indexed_fields=false",
+            "intrlay:cpp.view.element_getter=false",
             "intrlay:project=bool",
             "intrlay:project=quaternion",
             "intrlay:rust.project=f32",
@@ -536,13 +418,13 @@ mod tests {
             "intrlay:typed_array=f32",
             "intrlay:read=false",
             "intrlay:write=false",
-            "intrlay:rust.generate_getters=false",
-            "intrlay:cpp.generate_setters=false",
-            "intrlay:csharp.generate_setters=false",
-            "intrlay:cpp.view.generate_setters=false",
+            "intrlay:rust.generate.getters=false",
+            "intrlay:cpp.generate.setters=false",
+            "intrlay:csharp.generate.setters=false",
+            "intrlay:cpp.view.generate.setters=false",
             "intrlay:view.create=false",
             "intrlay:view.elements.project=f32",
-            "intrlay:view.generate_getters=false,view.generate_getters=true",
+            "intrlay:view.generate.getters=false,view.generate.getters=true",
         ] {
             assert!(
                 Annotation::parse_text([text].into_iter(), EntityKind::StructDecl).is_err(),
@@ -554,7 +436,7 @@ mod tests {
                 .is_err()
         );
         for text in [
-            "intrlay:generate_setters=false",
+            "intrlay:generate.setters=false",
             "intrlay:typescript.name=Alias",
             "intrlay:transparent",
             "intrlay:project=fields",

@@ -214,6 +214,15 @@ fn annotations_preserve_source_identity() -> Result<(), Box<dyn std::error::Erro
         .as_ref()
         .ok_or("field view options expected")?;
     assert_eq!(view.generate_setters, Some(true));
+    assert_eq!(view.indexed_fields, Some(true));
+    assert_eq!(view.element_getter, Some(false));
+    assert_eq!(
+        configured_fields[0].targets[&Language::Python]
+            .view
+            .as_ref()
+            .and_then(|view| view.element_getter),
+        Some(true)
+    );
     assert_eq!(
         view.elements
             .as_ref()

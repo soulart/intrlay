@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, ViewStorage},
+    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
@@ -588,20 +588,20 @@ fn view(
     documentation::write(output, &node.docs, "    ")?;
     view_storage(output, node, storage)?;
     if node.options.generation.create {
-        let input = input_type(plan, id);
-        let compute_size = compute_size(plan, id)?;
-        let unused_value = if plan.has_payload(id) {
+        let input = input_type(plan, node.codec);
+        let compute_size = compute_size(plan, node.codec)?;
+        let unused_value = if plan.has_payload(node.codec) {
             ""
         } else {
             "  # noqa: ARG004 - Keep the public value keyword for fixed-size inputs."
         };
-        let writer = names::reference(&crate::symbols::codec_function(plan, "write", id)?);
-        let clear_header = if plan.writes_all_bytes(id) {
+        let writer = names::reference(&crate::symbols::codec_function(plan, "write", node.codec)?);
+        let clear_header = if plan.writes_all_bytes(node.codec) {
             ", clear_header=False"
         } else {
             ""
         };
-        let (owned, borrowed, end) = if plan.has_payload(id) {
+        let (owned, borrowed, end) = if plan.has_payload(node.codec) {
             (
                 format!(
                     "cursor = _intrlay.Cursor(cls.$[byte_size])\n        {writer}(storage, 0, value, cursor)\n        cursor.finish(size)"
@@ -789,6 +789,16 @@ fn view_members(
                     mutation::body(plan, mutation, "self._offset")?
                 )?;
             }
+            if let Some(getter) = &api.get_into {
+                field_helpers::get_into(
+                    output,
+                    plan,
+                    getter,
+                    "self._offset",
+                    None,
+                    RebindSource::Field,
+                )?;
+            }
         }
     }
     Ok(())
@@ -813,6 +823,10 @@ fn sequence_view(
         "\n    def __len__(self) -> _builtins.int:\n        return {count}"
     )?;
     let api = CollectionAccessors::new(plan, node, element);
+    let offset = format!(
+        "({position}) + index * {}",
+        plan.nodes[element].layout.size()
+    );
     if api.getter {
         writeln!(
             output,
@@ -822,40 +836,12 @@ fn sequence_view(
                 plan,
                 &load::Read {
                     id: element,
-                    offset: &format!(
-                        "({position}) + index * {}",
-                        plan.nodes[element].layout.size()
-                    ),
+                    offset: &offset,
                     exposure: plan.nodes[element].options.exposure,
                     tag: None
                 }
             )
             .replace('\n', "\n        ")
-        )?;
-    }
-    if let Some(target) = &api.get_into {
-        let mut position = format!(
-            "({position}) + index * {}",
-            plan.nodes[element].layout.size()
-        );
-        writeln!(
-            output,
-            "\n    def $[get_into](self, index: _builtins.int, result: {}) -> None:\n        if index < 0 or index >= _builtins.len(self):\n            raise _builtins.IndexError(index)",
-            names::reference(&plan.view_name(target.id))
-        )?;
-        if target.indirections > 0 {
-            writeln!(output, "        position = {position}")?;
-            for _ in 0..target.indirections {
-                writeln!(
-                    output,
-                    "        position += self._storage.u32[position // 4]"
-                )?;
-            }
-            position = "position".into();
-        }
-        writeln!(
-            output,
-            "        result.$[rebind](self._storage, {position})"
         )?;
     }
     if let Some(mutation) = &api.setter {
@@ -866,15 +852,11 @@ fn sequence_view(
             output,
             "    def __setitem__(self, index: _builtins.int, value: {}) -> None:\n        if index < 0 or index >= _builtins.len(self):\n            raise _builtins.IndexError(index)\n        {}",
             input_type(plan, mutation.value),
-            mutation::body(
-                plan,
-                mutation,
-                &format!(
-                    "({position}) + index * {}",
-                    plan.nodes[element].layout.size()
-                )
-            )?
+            mutation::body(plan, mutation, &offset)?
         )?;
+    }
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
     }
     if api.getter {
         writeln!(
@@ -903,7 +885,18 @@ fn property(
         tag.map(|tag| (tag, "self._offset")),
         false,
     )?;
-    value_property(output, plan, field, api, tag)
+    value_property(output, plan, field, api, tag)?;
+    if let Some(getter) = &api.get_into {
+        field_helpers::get_into(
+            output,
+            plan,
+            getter,
+            &offset,
+            tag.map(|tag| (tag, "self._offset")),
+            RebindSource::Field,
+        )?;
+    }
+    Ok(())
 }
 
 fn value_property(

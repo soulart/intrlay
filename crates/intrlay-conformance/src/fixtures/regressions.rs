@@ -24,19 +24,19 @@ enum Restricted {
     Empty,
     Value {
         visible: u32,
-        #[intrlay(generate_getters = false)]
+        #[intrlay(generate(getters = false))]
         hidden: u32,
     },
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_setters = false, create = false)]
+#[intrlay(generate(setters = false, create = false))]
 struct ReadOnly {
     value: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct BorrowOnly {
     text: String,
 }
@@ -72,7 +72,7 @@ struct FixedArrays {
     matrix: [[f32; 3]; 2],
     present: Option<[f32; 3]>,
     absent: Option<[f32; 3]>,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: [f32; 3],
 }
 

@@ -1,16 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use intrlay_schema::{Language, ViewOptions};
+pub use intrlay_schema::annotations::Scope;
+use intrlay_schema::{Exposure, Language, TargetOptions, ViewOptions, annotations};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Attribute, Expr, LitInt, LitStr, Path, Type, WherePredicate};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    Container,
-    Variant,
-    Field,
-}
 
 #[derive(Default)]
 pub struct Attributes {
@@ -22,16 +16,7 @@ pub struct Attributes {
     pub getter: Option<Path>,
     pub tag: Option<Expr>,
     pub alignment: usize,
-    pub languages: BTreeMap<String, ApiAttributes>,
-    pub projection: Option<Exposure>,
-    pub generate_getters: Option<bool>,
-    pub generate_setters: Option<bool>,
-    pub generate_rebind: Option<bool>,
-    pub generate_component_accessors: Option<bool>,
-    pub generate_byte_range_accessors: Option<bool>,
-    pub generate_value_accessors: Option<bool>,
-    pub create: Option<bool>,
-    pub view: Option<ViewOptions>,
+    targets: BTreeMap<Language, TargetOptions>,
     pub runtime: Option<Path>,
     pub bounds: Option<Vec<WherePredicate>>,
     pub no_field_bounds: bool,
@@ -40,36 +25,6 @@ pub struct Attributes {
     pub native_layout: Option<Expr>,
 }
 
-#[derive(Default)]
-pub struct ApiAttributes {
-    pub name: Option<String>,
-    pub generate_getters: Option<bool>,
-    pub generate_setters: Option<bool>,
-    pub generate_rebind: Option<bool>,
-    pub generate_component_accessors: Option<bool>,
-    pub generate_byte_range_accessors: Option<bool>,
-    pub generate_value_accessors: Option<bool>,
-    pub create: Option<bool>,
-    pub view: Option<ViewOptions>,
-}
-
-pub enum Exposure {
-    Fields,
-    Flatten,
-    Indexed,
-    IndexedOnly,
-    TypedArray(syn::Ident),
-}
-
-const LANGUAGES: [(&str, Language); 6] = [
-    ("rust", Language::Rust),
-    ("cpp", Language::Cpp),
-    ("typescript", Language::TypeScript),
-    ("csharp", Language::CSharp),
-    ("python", Language::Python),
-    ("dart", Language::Dart),
-];
-
 impl Attributes {
     pub fn parse(attributes: &[Attribute], scope: Scope) -> syn::Result<Self> {
         let mut options = Self {
@@ -77,7 +32,7 @@ impl Attributes {
             ..Self::default()
         };
         let mut seen = BTreeSet::new();
-        let mut language_seen = BTreeMap::<String, BTreeSet<String>>::new();
+        let mut common = TargetOptions::default();
         for attribute in attributes {
             if attribute.path().is_ident("repr") {
                 attribute.parse_nested_meta(|meta| {
@@ -105,39 +60,24 @@ impl Attributes {
                     options.native_layout = Some(parse_native_layout(&meta, &mut seen)?);
                     return Ok(());
                 }
-                if let Some((language, _)) = LANGUAGES.iter().find(|(name, _)| *name == key) {
-                    let api = options.languages.entry((*language).into()).or_default();
-                    let seen = language_seen.entry((*language).into()).or_default();
-                    return meta.parse_nested_meta(|target| api.parse(&target, scope, language, seen));
+                if let Some(language) = annotations::language(&key) {
+                    let target = options.targets.entry(language).or_default();
+                    return meta.parse_nested_meta(|child| {
+                        parse_binding(&child, target, scope, Some(language))
+                    });
+                }
+                if matches!(key.as_str(), "name" | "project" | "generate" | "accessors" | "view") {
+                    return parse_binding(&meta, &mut common, scope, None);
                 }
                 check_scope(&meta, &key, scope)?;
                 unique(&meta, &key, &mut seen)?;
                 match key.as_str() {
-                    "name" => options.name = Some(meta.value()?.parse::<LitStr>()?.value()),
                     "remote" => options.remote = Some(meta.value()?.parse()?),
                     "from" => options.from = Some(meta.value()?.parse()?),
                     "validate" => options.validate = Some(meta.value()?.parse()?),
                     "with" => options.with = Some(meta.value()?.parse()?),
                     "getter" => options.getter = Some(meta.value()?.parse()?),
                     "tag" => options.tag = Some(meta.value()?.parse()?),
-                    "project" => {
-                        let value = meta.value()?.parse::<LitStr>()?;
-                        options.projection = Some(match value.value().as_str() {
-                            "fields" => Exposure::Fields,
-                            "flatten" => Exposure::Flatten,
-                            "indexed" => Exposure::Indexed,
-                            "indexed_only" => Exposure::IndexedOnly,
-                            _ => Exposure::TypedArray(scalar(&value)?),
-                        });
-                    }
-                    "generate_getters" => options.generate_getters = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "generate_setters" => options.generate_setters = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "generate_rebind" => options.generate_rebind = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "generate_component_accessors" => options.generate_component_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "generate_byte_range_accessors" => options.generate_byte_range_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "generate_value_accessors" => options.generate_value_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-                    "view" => options.view = Some(parse_view(&meta)?),
-                    "create" => options.create = Some(meta.value()?.parse::<syn::LitBool>()?.value),
                     "crate" => options.runtime = Some(meta.value()?.parse::<LitStr>()?.parse()?),
                     "bound" => {
                         let value = meta.value()?.parse::<LitStr>()?;
@@ -151,12 +91,8 @@ impl Attributes {
                 Ok(())
             })?;
         }
-        if scope == Scope::Field {
-            field_rebind(&mut options.generate_rebind, &mut options.view)?;
-            for api in options.languages.values_mut() {
-                field_rebind(&mut api.generate_rebind, &mut api.view)?;
-            }
-        }
+        annotations::resolve_targets(&common, &mut options.targets);
+        options.name = common.name;
         options.check_consistency()?;
         Ok(options)
     }
@@ -190,77 +126,22 @@ impl Attributes {
     }
 
     pub fn targets(&self, runtime: &Path) -> TokenStream {
-        let defaults = ApiAttributes::default();
-        let entries = LANGUAGES.iter().filter_map(|(name, variant)| {
-            let api = self.languages.get(*name).unwrap_or(&defaults);
-            let reference_target = !variant.has_value_types();
-            let projection = reference_target
-                .then_some(self.projection.as_ref())
-                .flatten();
-            let getters = reference_target
-                .then(|| api.generate_getters.or(self.generate_getters))
-                .flatten();
-            let mutators = reference_target
-                .then(|| api.generate_setters.or(self.generate_setters))
-                .flatten();
-            let rebind = reference_target
-                .then(|| api.generate_rebind.or(self.generate_rebind))
-                .flatten();
-            let create = api.create.or(self.create);
-            let components = reference_target
-                .then(|| {
-                    api.generate_component_accessors
-                        .or(self.generate_component_accessors)
-                })
-                .flatten();
-            let name = api.name.as_ref().or(self.name.as_ref());
-            let ranges = reference_target
-                .then(|| {
-                    api.generate_byte_range_accessors
-                        .or(self.generate_byte_range_accessors)
-                })
-                .flatten();
-            let values = reference_target
-                .then(|| {
-                    api.generate_value_accessors
-                        .or(self.generate_value_accessors)
-                })
-                .flatten();
-            let view = reference_target
-                .then(|| {
-                    let mut view = self.view.clone().unwrap_or_default();
-                    if let Some(overrides) = &api.view {
-                        view.override_with(overrides);
-                    }
-                    view
-                })
-                .filter(|view| *view != ViewOptions::default());
-            if name.is_none()
-                && projection.is_none()
-                && getters.is_none()
-                && mutators.is_none()
-                && rebind.is_none()
-                && components.is_none()
-                && ranges.is_none()
-                && values.is_none()
-                && create.is_none()
-                && view.is_none()
-            {
-                return None;
-            }
+        let entries = self.targets.iter().map(|(variant, target)| {
             let language = syn::Ident::new(&format!("{variant:?}"), proc_macro2::Span::call_site());
-            let exposure = exposure_tokens(projection, runtime);
-            let getters = optional_bool(getters);
-            let mutators = optional_bool(mutators);
-            let rebind = optional_bool(rebind);
-            let components = optional_bool(components);
-            let ranges = optional_bool(ranges);
-            let values = optional_bool(values);
-            let create = optional_bool(create);
+            let exposure = exposure_tokens(target.exposure, runtime);
+            let getters = optional_bool(target.generate_getters);
+            let mutators = optional_bool(target.generate_setters);
+            let rebind = optional_bool(target.generate_rebind);
+            let components = optional_bool(target.generate_component_accessors);
+            let ranges = optional_bool(target.generate_byte_range_accessors);
+            let values = optional_bool(target.generate_value_accessors);
+            let create = optional_bool(target.create);
+            let name = target.name.as_ref();
+            let view = target.view.as_ref();
             let view = view.map_or_else(
                 || quote!(::core::option::Option::None),
                 |view| {
-                    let view = view_tokens(&view, runtime);
+                    let view = view_tokens(view, runtime);
                     quote!(::core::option::Option::Some(#view))
                 },
             );
@@ -268,7 +149,7 @@ impl Attributes {
                 || quote!(::core::option::Option::None),
                 |name| quote!(::core::option::Option::Some(#name.into())),
             );
-            Some(quote!((
+            quote!((
                 #runtime::schema::Language::#language,
                 #runtime::schema::TargetOptions {
                     name: #name,
@@ -282,144 +163,100 @@ impl Attributes {
                     create: #create,
                     view: #view,
                 }
-            )))
+            ))
         });
         quote!(::std::collections::BTreeMap::from([#(#entries),*]))
     }
 
     pub fn create(&self) -> bool {
-        self.languages
-            .get("rust")
+        self.targets
+            .get(&Language::Rust)
             .and_then(|api| api.create)
-            .or(self.create)
             .unwrap_or(true)
     }
+
     pub fn rust_name(&self) -> Option<&str> {
-        self.languages
-            .get("rust")
+        self.targets
+            .get(&Language::Rust)
             .and_then(|api| api.name.as_deref())
-            .or(self.name.as_deref())
     }
 }
 
-impl ApiAttributes {
-    fn parse(
-        &mut self,
-        meta: &syn::meta::ParseNestedMeta<'_>,
-        scope: Scope,
-        language: &str,
-        seen: &mut BTreeSet<String>,
-    ) -> syn::Result<()> {
-        let key = option_name(meta)?;
-        if key == "project" {
-            return Err(
-                meta.error("project is a common option; place it outside the language scope")
-            );
+fn parse_binding(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    target: &mut TargetOptions,
+    scope: Scope,
+    language: Option<Language>,
+) -> syn::Result<()> {
+    let key = option_name(meta)?;
+    match key.as_str() {
+        "name" => {
+            if target.name.is_some() {
+                return Err(meta.error("duplicate or conflicting name option"));
+            }
+            target.name = Some(meta.value()?.parse::<LitStr>()?.value());
         }
-        check_scope(meta, &key, scope)?;
-        if matches!(
-            key.as_str(),
-            "generate_getters"
-                | "generate_setters"
-                | "generate_rebind"
-                | "generate_component_accessors"
-                | "generate_byte_range_accessors"
-                | "generate_value_accessors"
-                | "view"
-        ) && matches!(language, "rust" | "cpp" | "csharp")
-        {
-            return Err(meta
-                .error("accessor generation options apply only to typescript, python, and dart"));
-        }
-        unique(meta, &key, seen)?;
-        match key.as_str() {
-            "name" => self.name = Some(meta.value()?.parse::<LitStr>()?.value()),
-            "generate_getters" => {
-                self.generate_getters = Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "generate_setters" => {
-                self.generate_setters = Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "generate_rebind" => {
-                self.generate_rebind = Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "generate_component_accessors" => {
-                self.generate_component_accessors =
-                    Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "generate_byte_range_accessors" => {
-                self.generate_byte_range_accessors =
-                    Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "generate_value_accessors" => {
-                self.generate_value_accessors = Some(meta.value()?.parse::<syn::LitBool>()?.value);
-            }
-            "create" => self.create = Some(meta.value()?.parse::<syn::LitBool>()?.value),
-            "view" => self.view = Some(parse_view(meta)?),
-            _ => {
+        "project" => {
+            if language.is_some() {
                 return Err(
-                    meta.error("expected name, generate_getters, generate_setters, generate_rebind, generate_component_accessors, generate_byte_range_accessors, generate_value_accessors, create, or view")
+                    meta.error("project is a common option; place it outside the language scope")
                 );
             }
+            check_scope(meta, &key, scope)?;
+            if target.exposure.is_some() {
+                return Err(meta.error("duplicate or conflicting project option"));
+            }
+            let value = meta.value()?.parse::<LitStr>()?;
+            target.exposure = Some(
+                annotations::projection(&value.value())
+                    .map_err(|message| syn::Error::new(value.span(), message))?,
+            );
         }
-        Ok(())
-    }
-}
-
-fn exposure_tokens(exposure: Option<&Exposure>, runtime: &Path) -> TokenStream {
-    let value = match exposure {
-        None => return quote!(::core::option::Option::None),
-        Some(Exposure::Fields) => quote!(#runtime::schema::Exposure::Fields),
-        Some(Exposure::Flatten) => quote!(#runtime::schema::Exposure::Flatten),
-        Some(Exposure::Indexed) => quote!(#runtime::schema::Exposure::Indexed),
-        Some(Exposure::IndexedOnly) => quote!(#runtime::schema::Exposure::IndexedOnly),
-        Some(Exposure::TypedArray(scalar)) => quote!(
-            #runtime::schema::Exposure::TypedArray(#runtime::schema::Scalar::#scalar)
-        ),
-    };
-    quote!(::core::option::Option::Some(#value))
-}
-
-// A field requests reuse of the view it returns. Normalize before merging
-// target overrides so both spellings have the same precedence.
-fn field_rebind(flag: &mut Option<bool>, view: &mut Option<ViewOptions>) -> syn::Result<()> {
-    if let Some(value) = flag.take() {
-        let options = view.get_or_insert_default();
-        if options.generate_rebind.replace(value).is_some() {
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "duplicate or conflicting generate_rebind option",
-            ));
+        "generate" | "accessors" | "view" => {
+            parse_group(meta, target, scope, language, &key)?;
         }
+        _ => return Err(meta.error("expected name, generate(...), accessors(...), or view(...)")),
     }
     Ok(())
 }
 
-fn parse_view(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<ViewOptions> {
-    let mut result = ViewOptions::default();
-    let mut seen = BTreeSet::new();
-    meta.parse_nested_meta(|option| {
-        let key = option_name(&option)?;
-        unique(&option, &key, &mut seen)?;
-        if key == "elements" {
-            result.elements = Some(Box::new(parse_view(&option)?));
-            return Ok(());
+/// Normalize nested Rust groups to the same paths as the C++ frontend.
+fn parse_group(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    target: &mut TargetOptions,
+    scope: Scope,
+    language: Option<Language>,
+    path: &str,
+) -> syn::Result<()> {
+    let mut empty = true;
+    meta.parse_nested_meta(|child| {
+        empty = false;
+        let key = option_name(&child)?;
+        let nested = format!("{path}.{key}");
+        if child.input.peek(syn::token::Paren) {
+            return parse_group(&child, target, scope, language, &nested);
         }
-        let destination = match key.as_str() {
-            "generate_getters" => &mut result.generate_getters,
-            "generate_setters" => &mut result.generate_setters,
-            "generate_rebind" => &mut result.generate_rebind,
-            "generate_component_accessors" => &mut result.generate_component_accessors,
-            "generate_byte_range_accessors" => &mut result.generate_byte_range_accessors,
-            "generate_value_accessors" => &mut result.generate_value_accessors,
-            _ => {
-                return Err(option.error("expected an accessor generation option or elements(...)"));
-            }
-        };
-        *destination = Some(option.value()?.parse::<syn::LitBool>()?.value);
-        Ok(())
+        let value = child.value()?.parse::<syn::LitBool>()?.value;
+        annotations::set_flag(target, scope, language, &nested, value)
+            .map_err(|message| child.error(message))
     })?;
-    Ok(result)
+    if empty {
+        return Err(meta.error(format!("empty {path} group")));
+    }
+    Ok(())
+}
+
+fn exposure_tokens(exposure: Option<Exposure>, runtime: &Path) -> TokenStream {
+    let value = match exposure {
+        None => return quote!(::core::option::Option::None),
+        Some(Exposure::Fields) => quote!(#runtime::schema::Exposure::Fields),
+        Some(Exposure::Flatten) => quote!(#runtime::schema::Exposure::Flatten),
+        Some(Exposure::TypedArray(scalar)) => {
+            let scalar = syn::Ident::new(&format!("{scalar:?}"), proc_macro2::Span::call_site());
+            quote!(#runtime::schema::Exposure::TypedArray(#runtime::schema::Scalar::#scalar))
+        }
+    };
+    quote!(::core::option::Option::Some(#value))
 }
 
 fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
@@ -429,6 +266,8 @@ fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
     let components = optional_bool(view.generate_component_accessors);
     let ranges = optional_bool(view.generate_byte_range_accessors);
     let values = optional_bool(view.generate_value_accessors);
+    let indexed_fields = optional_bool(view.indexed_fields);
+    let element_getter = optional_bool(view.element_getter);
     let elements = view.elements.as_ref().map_or_else(
         || quote!(::core::option::Option::None),
         |elements| {
@@ -443,6 +282,8 @@ fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
         generate_component_accessors: #components,
         generate_byte_range_accessors: #ranges,
         generate_value_accessors: #values,
+        indexed_fields: #indexed_fields,
+        element_getter: #element_getter,
         elements: #elements,
     })
 }
@@ -468,13 +309,10 @@ fn unique(
 fn check_scope(meta: &syn::meta::ParseNestedMeta<'_>, key: &str, scope: Scope) -> syn::Result<()> {
     let valid = match key {
         "crate" | "bound" | "no_field_bounds" | "remote" | "from" | "validate" | "transparent"
-        | "create" | "unsafe" => scope == Scope::Container,
+        | "unsafe" => scope == Scope::Container,
         "with" | "getter" => scope == Scope::Field,
         "tag" => scope == Scope::Variant,
-        "project"
-        | "generate_rebind"
-        | "generate_component_accessors"
-        | "generate_byte_range_accessors" => scope != Scope::Variant,
+        "project" => scope != Scope::Variant,
         _ => true,
     };
     if !valid {
@@ -490,28 +328,6 @@ fn optional_bool(value: Option<bool>) -> TokenStream {
         || quote!(::core::option::Option::None),
         |value| quote!(::core::option::Option::Some(#value)),
     )
-}
-
-fn scalar(value: &LitStr) -> syn::Result<syn::Ident> {
-    let name = match value.value().as_str() {
-        "i8" => "I8",
-        "u8" => "U8",
-        "i16" => "I16",
-        "u16" => "U16",
-        "i32" => "I32",
-        "u32" => "U32",
-        "i64" => "I64",
-        "u64" => "U64",
-        "f32" => "F32",
-        "f64" => "F64",
-        _ => {
-            return Err(syn::Error::new_spanned(
-                value,
-                "expected fields, flatten, indexed, indexed_only, or a numeric scalar (i8, u8, i16, u16, i32, u32, i64, u64, f32, f64)",
-            ));
-        }
-    };
-    Ok(syn::Ident::new(name, value.span()))
 }
 
 pub fn documentation(attributes: &[Attribute]) -> String {
@@ -593,13 +409,19 @@ mod tests {
     #[test]
     fn view_configuration_rejects_unsupported_and_duplicate_options() {
         for invalid in [
-            syn::parse_quote!(#[intrlay(view(create = false))]),
+            syn::parse_quote!(#[intrlay(generate_getters = true)]),
+            syn::parse_quote!(#[intrlay(create = false)]),
+            syn::parse_quote!(#[intrlay(project = "indexed_only")]),
+            syn::parse_quote!(#[intrlay(project = "indexed")]),
+            syn::parse_quote!(#[intrlay(view(generate(create = false)))]),
+            syn::parse_quote!(#[intrlay(view(indexed_fields = true), view(indexed_fields = false))]),
+            syn::parse_quote!(#[intrlay(accessors(element_getter = false))]),
             syn::parse_quote!(#[intrlay(view(project = "f32"))]),
-            syn::parse_quote!(#[intrlay(view(generate_setters = false, generate_setters = true))]),
-            syn::parse_quote!(#[intrlay(view(elements(generate_getters = false, generate_getters = true)))]),
-            syn::parse_quote!(#[intrlay(rust(view(generate_getters = false)))]),
-            syn::parse_quote!(#[intrlay(cpp(view(generate_setters = false)))]),
-            syn::parse_quote!(#[intrlay(csharp(view(generate_value_accessors = false)))]),
+            syn::parse_quote!(#[intrlay(view(generate(setters = false, setters = true)))]),
+            syn::parse_quote!(#[intrlay(view(elements(generate(getters = false, getters = true))))]),
+            syn::parse_quote!(#[intrlay(rust(view(generate(getters = false))))]),
+            syn::parse_quote!(#[intrlay(cpp(view(generate(setters = false))))]),
+            syn::parse_quote!(#[intrlay(csharp(view(accessors(value = false))))]),
         ] {
             assert!(Attributes::parse(&[invalid], Scope::Field).is_err());
         }

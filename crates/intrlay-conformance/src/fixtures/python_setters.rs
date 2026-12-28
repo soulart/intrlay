@@ -11,10 +11,10 @@ use std::error::Error;
 
 #[derive(Intrlay)]
 #[intrlay(transparent)]
-struct Identifier(#[intrlay(generate_setters = false)] u32);
+struct Identifier(#[intrlay(generate(setters = false))] u32);
 
 #[derive(Intrlay)]
-#[intrlay(transparent, generate_setters = false)]
+#[intrlay(transparent, generate(setters = false))]
 struct Constant(u32);
 
 #[derive(Intrlay)]

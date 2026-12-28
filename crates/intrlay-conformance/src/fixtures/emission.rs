@@ -21,15 +21,15 @@ struct Frame {
     scalar: f32,
     optional: Option<Box<Point>>,
     points: Vec<Point>,
-    #[intrlay(generate_getters = false, generate_setters = false)]
+    #[intrlay(generate(getters = false, setters = false))]
     hidden: Vec<String>,
 }
 
 #[derive(Intrlay)]
 struct AccessModes {
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: u32,
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     write_only: u32,
 }
 
@@ -50,7 +50,7 @@ struct NumericValues {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false, python(name = "__ReadOnly"))]
+#[intrlay(generate(create = false, setters = false), python(name = "__ReadOnly"))]
 struct ReadOnly {
     label: String,
     event: ReadOnlyEvent,
@@ -59,7 +59,7 @@ struct ReadOnly {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 enum ReadOnlyEvent {
     #[intrlay(tag = 3)]
     Idle,
@@ -68,7 +68,7 @@ enum ReadOnlyEvent {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 enum ReadOnlyState {
     #[intrlay(tag = 2)]
     Off,
@@ -77,13 +77,13 @@ enum ReadOnlyState {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct WriteLeaf {
     value: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 enum WriteEvent {
     Empty,
     Data { leaf: WriteLeaf },
@@ -97,20 +97,20 @@ struct WriteParent {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct ReplacementOnly {
     value: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct FieldOnly {
     label: String,
     leaf: ReplacementOnly,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct CreateOnly {
     count: u32,
     label: String,
@@ -119,21 +119,21 @@ struct CreateOnly {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_getters = false, generate_setters = false)]
+#[intrlay(generate(create = false, getters = false, setters = false))]
 struct InternalRecord {
     value: u32,
     label: String,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_getters = false, generate_setters = false)]
+#[intrlay(generate(create = false, getters = false, setters = false))]
 enum InternalChoice {
     Empty,
     Record { payload: InternalRecord },
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct OutboundPacket {
     records: Vec<InternalRecord>,
     optional: Option<Box<InternalRecord>>,
@@ -274,14 +274,14 @@ fn view_emission(fixtures: &mut Fixtures) -> Result<(), Box<dyn std::error::Erro
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_getters = false, generate_setters = false)]
+#[intrlay(generate(create = false, getters = false, setters = false))]
 struct DisabledNames {
     #[intrlay(name = "_offset")]
     value: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct UnitItems {
     values: Vec<()>,
 }
@@ -294,18 +294,18 @@ struct UnitField {
 
 #[derive(Intrlay)]
 struct UnitFields {
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     values: Vec<UnitField>,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct ZeroPayload {
     label: String,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct ZeroArray {
     values: [ZeroPayload; 0],
 }

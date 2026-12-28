@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod annotations;
 mod builtins;
 mod layout;
 mod names;

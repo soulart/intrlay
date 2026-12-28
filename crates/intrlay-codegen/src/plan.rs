@@ -7,8 +7,8 @@ mod generation;
 mod initialization;
 mod input_plan;
 mod mutation;
-mod numeric_region;
 mod properties;
+mod region;
 mod view_configuration;
 mod view_plan;
 pub use accessor_requests::{AccessorRequest, field_requests, indexed_requests};
@@ -16,7 +16,7 @@ pub use byte_range::ByteRange;
 pub use encoding::{EncodingPlan, WriterParameters};
 pub use input_plan::NumericInput;
 pub use mutation::{Mutation, MutationStep};
-pub use numeric_region::{NumericRegion, RegionStep};
+pub use region::{Region, RegionStep};
 pub use view_plan::ViewPlan;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -543,7 +543,7 @@ impl TypeGraph {
     /// Resolves the lane type of a numeric field. `FieldHelpers` separately
     /// checks the explicit opt-in before emitting direct component accessors.
     pub fn component_scalar(&self, field: &Field) -> Option<Scalar> {
-        self.numeric_region(field).map(|region| region.scalar)
+        self.numeric_region(field).map(|(scalar, _)| scalar)
     }
 
     /// Standalone construction/access APIs and views returned by their accessors
@@ -682,21 +682,59 @@ impl TypeGraph {
     fn check_exposures(&self) -> Result<(), GenerateError> {
         for node in &self.nodes {
             self.check_exposure(node, node.options.exposure)?;
-            match &node.kind {
-                Kind::Record(fields) => {
-                    for field in fields {
-                        self.check_exposure(&self.nodes[field.ty], field.options.exposure)?;
-                    }
-                }
-                Kind::Enum(variants) => {
-                    for variant in variants {
-                        for field in &variant.fields {
-                            self.check_exposure(&self.nodes[field.ty], field.options.exposure)?;
-                        }
-                    }
-                }
-                _ => {}
+            for (field, _) in node.fields() {
+                self.check_exposure(&self.nodes[field.ty], field.options.exposure)?;
+                self.check_collection_options(
+                    field.ty,
+                    field.options.exposure,
+                    &field.options.view,
+                )?;
             }
+        }
+        Ok(())
+    }
+
+    // Explicit collection options address one level. Optional and boxed values
+    // pass through, while each elements(...) consumes one sequence or array.
+    fn check_collection_options(
+        &self,
+        id: Id,
+        exposure: Exposure,
+        view: &ViewOptions,
+    ) -> Result<(), GenerateError> {
+        if view.indexed_fields.is_none() && view.element_getter.is_none() && view.elements.is_none()
+        {
+            return Ok(());
+        }
+        let Some(region) = self.region(id, exposure) else {
+            return Ok(());
+        };
+        let node = &self.nodes[region.target];
+        let (Kind::Sequence(element) | Kind::Array { element, .. }) = node.kind else {
+            return Err(GenerateError(format!(
+                "collection view options require a sequence or fixed array: {}",
+                node.name
+            )));
+        };
+        let child = &self.nodes[element];
+        if view.indexed_fields == Some(true)
+            && (!child.has_field_payload() || self.folded_node(child).is_some())
+        {
+            return Err(GenerateError(format!(
+                "indexed_fields requires non-transparent records or payload enums: {}",
+                node.name
+            )));
+        }
+        if region.exposure != Exposure::Fields
+            && (view.indexed_fields.is_some() || view.element_getter.is_some())
+        {
+            return Err(GenerateError(format!(
+                "collection view options require a structural view: use project = \"fields\" on {}",
+                node.name
+            )));
+        }
+        if let Some(elements) = &view.elements {
+            self.check_collection_options(element, child.options.exposure, elements)?;
         }
         Ok(())
     }
@@ -732,40 +770,13 @@ impl TypeGraph {
     }
 
     fn check_exposure(&self, node: &Node, exposure: Exposure) -> Result<(), GenerateError> {
-        if self.backend.language.has_value_types()
-            && matches!(
-                exposure,
-                Exposure::Indexed | Exposure::IndexedOnly | Exposure::Flatten
-            )
-        {
+        if self.backend.language.has_value_types() && exposure == Exposure::Flatten {
             return Err(GenerateError(format!(
                 "{:?} retains typed values and does not support {exposure:?} projections",
                 self.backend.language
             )));
         }
         match exposure {
-            Exposure::Indexed | Exposure::IndexedOnly => {
-                let projection = if exposure == Exposure::Indexed {
-                    "indexed"
-                } else {
-                    "indexed_only"
-                };
-                let element = match node.kind {
-                    Kind::Sequence(element) | Kind::Array { element, .. } => &self.nodes[element],
-                    _ => {
-                        return Err(GenerateError(format!(
-                            "{projection} projection requires a collection of records or payload enums: {}",
-                            node.name
-                        )));
-                    }
-                };
-                if !element.has_field_payload() || self.folded_node(element).is_some() {
-                    return Err(GenerateError(format!(
-                        "{projection} projection requires non-transparent records or payload enums: {}",
-                        node.name
-                    )));
-                }
-            }
             Exposure::Flatten if !matches!(node.kind, Kind::Record(_) | Kind::Array { .. }) => {
                 return Err(GenerateError(format!(
                     "flatten projection requires an inline record or fixed array: {}",
@@ -985,19 +996,6 @@ impl<'a> Builder<'a> {
             options.view = ViewOptions::default();
             let target = field.targets.get(&self.language);
             options.apply(target, self.language);
-            // Frontends normalize the field shorthand before merging language
-            // overrides. A programmatically constructed schema can use it too.
-            if self.language.supports_accessor_generation()
-                && let Some(rebind) = target.and_then(|target| target.generate_rebind)
-            {
-                if options.view.generate_rebind.is_some() {
-                    return Err(GenerateError(format!(
-                        "duplicate generate_rebind on {source}.{}",
-                        field.name
-                    )));
-                }
-                options.view.generate_rebind = Some(rebind);
-            }
             let source_name = if field.name.chars().all(|c| c.is_ascii_digit()) {
                 format!("field_{}", field.name)
             } else {
@@ -1063,7 +1061,7 @@ fn accessor_options(options: Option<&TargetOptions>) -> ViewOptions {
         generate_component_accessors: options.generate_component_accessors,
         generate_byte_range_accessors: options.generate_byte_range_accessors,
         generate_value_accessors: options.generate_value_accessors,
-        elements: None,
+        ..ViewOptions::default()
     })
 }
 

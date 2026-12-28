@@ -1,5 +1,5 @@
-//! Rebinding follows reachable uses of a shared view. A collection needs both
-//! a request for reusable element access and a destination that can rebind.
+//! A reusable getter needs a single use requesting both operations and a
+//! destination that can rebind.
 
 use intrlay::{
     Intrlay,
@@ -7,27 +7,69 @@ use intrlay::{
 };
 use intrlay_codegen::generate;
 
-use super::{Fixtures, Point};
+use super::{Choice, Fixtures, Point};
 
 #[derive(Intrlay)]
-#[intrlay(generate_rebind = false)]
+#[intrlay(generate(rebind = false))]
 struct Pinned {
     // This name is available when the method is absent.
     rebind: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_rebind = false)]
+#[intrlay(generate(rebind = false))]
 struct ReusePolicy {
-    #[intrlay(generate_rebind = false)]
+    #[intrlay(view(generate(rebind = false)))]
     points: Vec<Point>,
     fixed: [Point; 2],
     pinned: Vec<Pinned>,
 }
 
+#[derive(Intrlay)]
+struct Nested {
+    #[intrlay(view(generate(rebind = false)))]
+    pinned: Point,
+    optional: Vec<Option<Box<Point>>>,
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
+    choices: Vec<Choice>,
+}
+
+#[derive(Intrlay)]
+struct Entry {
+    value: u32,
+}
+
+#[derive(Intrlay)]
+struct Collections {
+    #[intrlay(view(element_getter = false))]
+    slots: [Entry; 2],
+    #[intrlay(view(elements(indexed_fields = true, element_getter = false)))]
+    groups: Vec<Vec<Entry>>,
+}
+
+#[test]
+fn collection_flags_apply_at_the_requested_depth() -> Result<(), Box<dyn std::error::Error>> {
+    let mut registry = Registry::new();
+    registry.export::<Collections>("Collections");
+    let schema = registry.finish();
+    for language in [Language::TypeScript, Language::Python, Language::Dart] {
+        let source = generate(&schema, language)?;
+        assert!(!source.contains("class EntryView"), "{language:?}");
+        let method = if language == Language::Python {
+            "get_value("
+        } else {
+            "getValue("
+        };
+        assert_eq!(source.matches(method).count(), 1, "{language:?}");
+    }
+    Ok(())
+}
+
 pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn std::error::Error>> {
     let mut registry = Registry::new();
     registry.export::<ReusePolicy>("ReusePolicy");
+    registry.export::<Nested>("Nested");
+    registry.export::<Collections>("Collections");
     let schema = registry.finish();
     for (language, extension) in [
         (Language::TypeScript, "ts"),
@@ -44,7 +86,10 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn std::error:
 
 #[derive(Intrlay)]
 struct Disabled {
-    #[intrlay(generate_rebind = false, typescript(view(generate_rebind = true)))]
+    #[intrlay(
+        view(generate(rebind = false)),
+        typescript(view(generate(rebind = true)))
+    )]
     points: Vec<Point>,
 }
 
@@ -54,33 +99,38 @@ struct Other {
 }
 
 #[test]
-fn schema_field_shorthand_matches_the_child_view_option() -> Result<(), Box<dyn std::error::Error>>
-{
+fn field_and_child_reuse_are_independent() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Intrlay)]
+    struct Owner {
+        #[intrlay(
+            generate(rebind = false),
+            view(generate(rebind = true)),
+            typescript(generate(rebind = true))
+        )]
+        points: Vec<Point>,
+    }
     let mut registry = Registry::new();
-    registry.export::<Disabled>("Disabled");
-    let mut schema = registry.finish();
-    let language = Language::Python;
-    let expected = generate(&schema, language)?;
-    let field = schema
-        .definitions
-        .values_mut()
-        .find_map(|definition| {
-            let intrlay::schema::DefinitionKind::Record(fields) = &mut definition.kind else {
-                return None;
-            };
-            fields.iter_mut().find(|field| field.name == "points")
-        })
-        .ok_or("missing points")?;
-    let options = field.targets.get_mut(&language).ok_or("missing target")?;
-    options.generate_rebind = Some(false);
-    options.view = None;
-    assert_eq!(generate(&schema, language)?, expected);
+    registry.export::<Owner>("Owner");
+    let schema = registry.finish();
+    for (language, outer, inner) in [
+        (Language::TypeScript, " getPointsInto(", " getInto("),
+        (Language::Python, " get_points_into(", " get_into("),
+        (Language::Dart, " getPointsInto(", " getInto("),
+    ] {
+        let source = generate(&schema, language)?;
+        assert_eq!(
+            source.contains(outer),
+            language == Language::TypeScript,
+            "{language:?}"
+        );
+        assert!(source.contains(inner), "{language:?}");
+    }
     Ok(())
 }
 
 #[derive(Intrlay)]
 struct Projected {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     points: Vec<Point>,
     #[intrlay(project = "flatten")]
     point: Point,
@@ -115,7 +165,7 @@ fn reuse_requests_follow_the_element_getter() -> Result<(), Box<dyn std::error::
 
 #[derive(Intrlay)]
 struct ElementOverride {
-    #[intrlay(view(elements(generate_rebind = false)))]
+    #[intrlay(view(elements(generate(rebind = false))))]
     points: [Box<Point>; 2],
 }
 
@@ -132,4 +182,102 @@ fn explicit_export_can_supply_the_destination_rebind() -> Result<(), Box<dyn std
         assert_eq!(code.contains("public getInto("), exported);
     }
     Ok(())
+}
+
+#[derive(Intrlay)]
+struct Container {
+    child: Point,
+}
+
+#[derive(Intrlay)]
+struct SplitUses {
+    #[intrlay(view(generate(rebind = false)))]
+    reader: Container,
+    #[intrlay(view(generate(getters = false)))]
+    writer: Container,
+    #[intrlay(
+        view(generate(rebind = false)),
+        typescript(view(generate(rebind = true)))
+    )]
+    local: Point,
+}
+
+#[derive(Intrlay)]
+#[intrlay(view(generate(rebind = false)))]
+struct ChildDefaults {
+    inherited: Point,
+    #[intrlay(view(generate(rebind = true)))]
+    enabled: Point,
+}
+
+#[test]
+fn child_defaults_apply_before_destination_views_are_shared()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut registry = Registry::new();
+    registry.export::<ChildDefaults>("ChildDefaults");
+    let schema = registry.finish();
+    for (language, inherited, enabled) in [
+        (Language::TypeScript, "getInheritedInto", "getEnabledInto"),
+        (Language::Python, "get_inherited_into", "get_enabled_into"),
+        (Language::Dart, "getInheritedInto", "getEnabledInto"),
+    ] {
+        let code = generate(&schema, language)?;
+        assert!(code.contains(enabled), "{language:?}");
+        assert!(!code.contains(inherited), "{language:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn reuse_requires_a_getter_at_the_same_use_site() -> Result<(), Box<dyn std::error::Error>> {
+    let mut registry = Registry::new();
+    registry.export::<SplitUses>("SplitUses");
+    let schema = registry.finish();
+    for (language, child, reader, writer, local) in [
+        (
+            Language::TypeScript,
+            "getChildInto",
+            "getReaderInto",
+            "getWriterInto",
+            "getLocalInto",
+        ),
+        (
+            Language::Python,
+            "get_child_into",
+            "get_reader_into",
+            "get_writer_into",
+            "get_local_into",
+        ),
+        (
+            Language::Dart,
+            "getChildInto",
+            "getReaderInto",
+            "getWriterInto",
+            "getLocalInto",
+        ),
+    ] {
+        let code = generate(&schema, language)?;
+        // The writer needs its own rebind, but only the reader requests child reads.
+        assert!(code.contains(writer), "{language:?}");
+        assert!(!code.contains(reader), "{language:?}");
+        assert!(!code.contains(child), "{language:?}");
+        assert_eq!(code.contains(local), language == Language::TypeScript);
+    }
+    Ok(())
+}
+
+#[derive(Intrlay)]
+struct Conflict {
+    child: Point,
+    get_child_into: u32,
+}
+
+#[test]
+fn reusable_field_getters_participate_in_name_validation() {
+    let mut registry = Registry::new();
+    registry.export::<Conflict>("Conflict");
+    let schema = registry.finish();
+    for language in [Language::TypeScript, Language::Dart, Language::Python] {
+        assert!(generate(&schema, language).is_err(), "{language:?}");
+    }
 }

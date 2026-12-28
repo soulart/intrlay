@@ -7,7 +7,7 @@ use intrlay::{Intrlay, schema::Registry};
 use super::Fixtures;
 
 #[derive(Intrlay)]
-#[intrlay(generate_byte_range_accessors = true)]
+#[intrlay(accessors(byte_range = true))]
 struct NumericOwners {
     boxed: Box<[u32]>,
     vector: Vec<u32>,

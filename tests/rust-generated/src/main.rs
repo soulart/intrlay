@@ -1,3 +1,5 @@
+#![deny(unused_imports)]
+
 #[path = "../../../target/cpp-metadata/alternatives.rs"]
 mod alternatives;
 #[path = "../../../target/regressions/cpp-source.rs"]

@@ -108,6 +108,10 @@ pub fn generate(
                 if !plan.nodes[*id].tuple {
                     writeln!(
                         output,
+                        "#[allow(unused_imports, reason = \"The exported input alias may be unused in a private module\")]"
+                    )?;
+                    writeln!(
+                        output,
                         "pub use {}Input as {name}Input;",
                         plan.nodes[*id].name
                     )?;
@@ -201,7 +205,7 @@ fn field_name(
 
 fn construction_option(output: &mut String, options: &Options) -> Result<(), GenerateError> {
     if !options.generation.create {
-        writeln!(output, "#[intrlay(create = false)]")?;
+        writeln!(output, "#[intrlay(generate(create = false))]")?;
     }
     Ok(())
 }

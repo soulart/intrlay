@@ -31,7 +31,7 @@ enum IndexedChoice {
     },
     Data {
         label: String,
-        #[intrlay(generate_component_accessors = true)]
+        #[intrlay(accessors(components = true))]
         vector: [f32; 3],
         child: ContractChild,
     },
@@ -42,9 +42,9 @@ enum IndexedChoice {
 
 #[derive(Intrlay)]
 struct IndexedEnums {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<IndexedChoice>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     fixed: [IndexedChoice; 2],
 }
 
@@ -112,7 +112,7 @@ enum CachedEmptyChoice {
 #[derive(Intrlay)]
 struct ProjectionEdges {
     flattened: FlattenedEmptyChoice,
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<FlattenedEmptyChoice>,
     cached: CachedEmptyChoice,
     #[intrlay(project = "f32")]
@@ -121,38 +121,38 @@ struct ProjectionEdges {
     integers: EmptyProjected,
 }
 #[derive(Intrlay)]
-#[intrlay(generate_setters = false)]
+#[intrlay(generate(setters = false))]
 struct ConstantChild {
     value: u32,
 }
 #[derive(Intrlay)]
-#[intrlay(generate_setters = false)]
+#[intrlay(generate(setters = false))]
 struct ReadIndexed {
     read_score: u32,
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     read_vector: [f32; 3],
 }
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false)]
+#[intrlay(generate(getters = false))]
 struct WriteIndexed {
     write_score: u32,
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     write_vector: [f32; 3],
 }
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct HiddenIndexed {
     hidden_score: u32,
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     hidden_vector: [f32; 3],
 }
 #[derive(Intrlay)]
 struct IndexedHints {
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     readable: Vec<ReadIndexed>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     writable: Vec<WriteIndexed>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     hidden: [HiddenIndexed; 1],
 }
 #[derive(Intrlay)]
@@ -192,7 +192,7 @@ struct Label(String);
 
 #[derive(Intrlay)]
 struct NumericLeaf {
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     value: f32,
 }
 #[derive(Intrlay)]
@@ -209,10 +209,10 @@ struct ProjectedAccess {
     value: NumericAccess,
     #[intrlay(project = "fields")]
     structured: NumericAccess,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     indexed: Vec<ContractChild>,
     ordinary: Vec<ContractChild>,
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     direct: Vec<ContractChild>,
 }
 
@@ -230,11 +230,11 @@ struct IndexedEntry {
     id: u32,
     label: String,
     plain: [f32; 3],
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     lanes: [f32; 3],
     #[intrlay(project = "f32")]
     projected: FlatPoint,
-    #[intrlay(project = "f32", generate_component_accessors = true)]
+    #[intrlay(project = "f32", accessors(components = true))]
     direct: FlatPoint,
     child: ContractChild,
     #[intrlay(project = "flatten")]
@@ -243,7 +243,7 @@ struct IndexedEntry {
 
 #[derive(Intrlay)]
 struct IndexedOnly {
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     items: Vec<IndexedEntry>,
 }
 
@@ -255,9 +255,15 @@ struct IndexedWriteEntry {
 
 #[derive(Intrlay)]
 struct IndexedWriteOnly {
-    #[intrlay(project = "indexed_only", generate_getters = false)]
+    #[intrlay(
+        view(indexed_fields = true, element_getter = false),
+        generate(getters = false)
+    )]
     items: Vec<IndexedWriteEntry>,
-    #[intrlay(project = "indexed_only", generate_getters = false)]
+    #[intrlay(
+        view(indexed_fields = true, element_getter = false),
+        generate(getters = false)
+    )]
     fixed: [IndexedWriteEntry; 1],
 }
 
@@ -285,28 +291,31 @@ fn indexed_only_fixture() -> IndexedOnly {
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct IndexedValue {
     value: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct IndexedMutableEntry {
     label: String,
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     child: IndexedValue,
     lanes: [f32; 2],
-    #[intrlay(generate_component_accessors = false)]
+    #[intrlay(accessors(components = false))]
     plain: [f32; 2],
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false)]
+#[intrlay(generate(create = false))]
 struct IndexedFixed {
-    #[intrlay(project = "indexed_only", generate_component_accessors = true)]
+    #[intrlay(
+        view(indexed_fields = true, element_getter = false),
+        accessors(components = true)
+    )]
     with_components: [IndexedMutableEntry; 1],
-    #[intrlay(project = "indexed_only")]
+    #[intrlay(view(indexed_fields = true, element_getter = false))]
     without_components: [IndexedMutableEntry; 1],
 }
 
@@ -328,7 +337,7 @@ struct FlatDetails {
     id: u32,
     enabled: bool,
     weight: f64,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     fixed: u16,
 }
 
@@ -384,19 +393,19 @@ struct RecursiveAlias(Option<Box<RecursiveAlias>>);
 #[derive(Intrlay)]
 struct Contracts {
     editable: ContractChild,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: ContractChild,
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     write_only: ContractChild,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only_array: [u32; 3],
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     #[allow(
         clippy::box_collection,
         reason = "exercise child accessor independence across Option, Box, and Vec"
     )]
     read_only_nested: Option<Box<Vec<ContractChild>>>,
-    #[intrlay(generate_setters = true)]
+    #[intrlay(generate(setters = true))]
     fixed: ConstantChild,
     identifier: Identifier,
     identifiers: Vec<Identifier>,
@@ -408,7 +417,7 @@ struct Contracts {
 enum RenamedVariants {
     #[intrlay(name = "Common", typescript(name = "Specific"))]
     Source { value: u32 },
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     Secret { item: ContractChild },
 }
 
@@ -560,7 +569,7 @@ fn collection_views_combine_reachable_access_requests() -> Result<(), Box<dyn Er
         first: T,
         second: T,
         // Encoding this field does not request its default element-view API.
-        #[intrlay(generate_getters = false, generate_setters = false)]
+        #[intrlay(generate(getters = false, setters = false))]
         hidden: T,
     }
 
@@ -574,8 +583,9 @@ fn collection_views_combine_reachable_access_requests() -> Result<(), Box<dyn Er
         (schema::<Vec<ContractChild>>(), "SequenceOfContractChild"),
         (schema::<[ContractChild; 2]>(), "Array2OfContractChild"),
     ] {
-        for first in [Exposure::Fields, Exposure::Indexed, Exposure::IndexedOnly] {
-            for second in [Exposure::Fields, Exposure::Indexed, Exposure::IndexedOnly] {
+        let modes = [(false, true), (true, true), (true, false), (false, false)];
+        for first in modes {
+            for second in modes {
                 let mut schema = original.clone();
                 let root = schema
                     .definitions
@@ -585,12 +595,18 @@ fn collection_views_combine_reachable_access_requests() -> Result<(), Box<dyn Er
                 let DefinitionKind::Record(fields) = &mut root.kind else {
                     unreachable!()
                 };
-                for (field, exposure) in fields.iter_mut().zip([first, second]) {
+                for (field, (indexed_fields, element_getter)) in
+                    fields.iter_mut().zip([first, second])
+                {
                     for language in [Language::TypeScript, Language::Python, Language::Dart] {
                         field.targets.insert(
                             language,
                             TargetOptions {
-                                exposure: Some(exposure),
+                                view: Some(intrlay::schema::ViewOptions {
+                                    indexed_fields: Some(indexed_fields),
+                                    element_getter: Some(element_getter),
+                                    ..Default::default()
+                                }),
                                 ..Default::default()
                             },
                         );
@@ -607,7 +623,7 @@ fn collection_views_combine_reachable_access_requests() -> Result<(), Box<dyn Er
                     assert!(!source.contains(&format!("{name}Indexed")));
                     assert_eq!(
                         source.contains("class ContractChildView"),
-                        first != Exposure::IndexedOnly || second != Exposure::IndexedOnly
+                        first.1 || second.1
                     );
                     let getter = if language == Language::Python {
                         "get_value("
@@ -616,7 +632,7 @@ fn collection_views_combine_reachable_access_requests() -> Result<(), Box<dyn Er
                     };
                     assert_eq!(
                         source.matches(getter).count(),
-                        usize::from(first != Exposure::Fields || second != Exposure::Fields)
+                        usize::from(first.0 || second.0)
                     );
                 }
             }
@@ -697,10 +713,10 @@ fn indexed_only_preserves_field_writers_without_element_views() -> Result<(), Bo
 }
 
 #[test]
-fn indexed_projections_require_non_transparent_record_elements() {
+fn indexed_fields_require_non_transparent_records_or_payload_enums() {
     #[derive(Intrlay)]
     struct InvalidIndexedOnly<T: Intrlay + 'static> {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         values: T,
     }
     fn schema<T: Intrlay<Value = T> + 'static>() -> intrlay::schema::Schema {
@@ -716,31 +732,105 @@ fn indexed_projections_require_non_transparent_record_elements() {
         schema::<[Option<u32>; 2]>(),
         schema::<Vec<Identifier>>(),
     ] {
-        for (exposure, name) in [
-            (Exposure::IndexedOnly, "indexed_only"),
-            (Exposure::Indexed, "indexed"),
-        ] {
+        for element_getter in [true, false] {
             for definition in schema.definitions.values_mut() {
                 if let DefinitionKind::Record(fields) = &mut definition.kind {
                     for field in fields {
                         for options in field.targets.values_mut() {
-                            if options.exposure.is_some() {
-                                options.exposure = Some(exposure);
+                            if let Some(view) = &mut options.view {
+                                view.element_getter = Some(element_getter);
                             }
                         }
                     }
                 }
             }
             for language in [Language::TypeScript, Language::Python, Language::Dart] {
+                let message = generate(&schema, language).unwrap_err().to_string();
                 assert!(
-                    generate(&schema, language)
-                        .unwrap_err()
-                        .to_string()
-                        .contains(&format!("{name} projection requires"))
+                    message.contains("indexed_fields requires")
+                        || message.contains("collection view options require a sequence"),
+                    "{message}"
                 );
             }
         }
     }
+}
+
+#[test]
+fn collection_view_options_preserve_numeric_projection() -> Result<(), Box<dyn Error>> {
+    #[derive(Intrlay)]
+    struct Numeric {
+        #[intrlay(typescript(view(element_getter = false)))]
+        values: Vec<f32>,
+    }
+    let mut registry = Registry::new();
+    registry.export::<Numeric>("Numeric");
+    let schema = registry.finish();
+    let error = generate(&schema, Language::TypeScript).unwrap_err();
+    assert!(error.to_string().contains("project = \"fields\""));
+    assert!(generate(&schema, Language::Dart)?.contains("Float32List get values "));
+    assert!(
+        generate(&schema, Language::Python)?.contains("def values(self) -> _intrlay.FloatView")
+    );
+    Ok(())
+}
+
+#[test]
+fn targets_override_individual_collection_options_through_wrappers() -> Result<(), Box<dyn Error>> {
+    #[derive(Intrlay)]
+    struct Entries {
+        #[intrlay(
+            dart(view(element_getter = true)),
+            python(view(indexed_fields = false)),
+            view(indexed_fields = true, element_getter = false)
+        )]
+        values: Option<Box<[ContractChild; 2]>>,
+    }
+    let mut registry = Registry::new();
+    registry.export::<Entries>("Entries");
+    let schema = registry.finish();
+    for (language, indexed_method) in [
+        (Language::TypeScript, "getValue("),
+        (Language::Python, "get_value("),
+        (Language::Dart, "getValue("),
+    ] {
+        let code = generate(&schema, language)?;
+        assert_eq!(
+            code.contains(indexed_method),
+            language != Language::Python,
+            "{language:?}"
+        );
+        assert_eq!(
+            code.contains("class ContractChildView"),
+            language == Language::Dart,
+            "{language:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dart_variant_setters_indent_the_write_after_the_guard() -> Result<(), Box<dyn Error>> {
+    let mut registry = Registry::new();
+    registry.export::<IndexedEnums>("IndexedEnums");
+    let source = generate(&registry.finish(), Language::Dart)?;
+    // The enum view, sequence and fixed array each expose this guarded setter.
+    assert_eq!(source.matches("void setNumberValue(").count(), 3);
+    for setter in source.split("void setNumberValue(").skip(1) {
+        assert!(
+            setter
+                .lines()
+                .nth(1)
+                .is_some_and(|guard| guard.ends_with("return;"))
+        );
+        assert!(
+            setter
+                .lines()
+                .nth(2)
+                .is_some_and(|write| write.starts_with("    this."))
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -826,8 +916,11 @@ fn common_projections_apply_only_without_value_types() -> Result<(), Box<dyn Err
             Some(Exposure::Fields)
         );
         assert_eq!(
-            fields[2].targets[&language].exposure,
-            Some(Exposure::Indexed)
+            fields[2].targets[&language]
+                .view
+                .as_ref()
+                .and_then(|view| view.indexed_fields),
+            Some(true)
         );
         generate(&schema, language)?;
     }

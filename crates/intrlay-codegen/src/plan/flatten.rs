@@ -4,7 +4,7 @@ use intrlay_schema::{ApiGeneration, Exposure};
 
 use crate::{GenerateError, Visibility};
 
-use super::{Field, Id, Kind, TypeGraph, documentation::Contexts, identifier};
+use super::{Field, Id, Kind, Options, TypeGraph, documentation::Contexts, identifier};
 
 /// API spelling and semantic provenance follow separate paths. The context uses
 /// wildcard array indices so shared descriptions are emitted once per group.
@@ -29,13 +29,7 @@ pub(super) fn fields(
         contexts: Contexts::default(),
     };
     for field in fields {
-        if expands(
-            plan,
-            field.ty,
-            field.options.exposure,
-            field.options.explicit_exposure,
-            flatten,
-        ) {
+        if expands(plan, field.ty, &field.options, flatten) {
             let path = Path {
                 name: field
                     .explicit_name
@@ -61,15 +55,14 @@ pub(super) fn fields(
 }
 
 /// Request traversal and emitted paths must agree on which inline children expand.
-pub(super) fn expands(
-    plan: &TypeGraph,
-    id: Id,
-    exposure: Exposure,
-    explicit: bool,
-    inherited: bool,
-) -> bool {
+pub(super) fn expands(plan: &TypeGraph, id: Id, options: &Options, inherited: bool) -> bool {
+    // A field that requests collection methods needs to retain its own view.
+    // Keep this decision local to flattening so it cannot change numeric inputs.
+    let collection_view =
+        matches!(plan.nodes[id].kind, Kind::Array { .. }) && options.needs_collection_view();
     matches!(plan.nodes[id].kind, Kind::Record(_) | Kind::Array { .. })
-        && (exposure == Exposure::Flatten || (inherited && !explicit))
+        && (options.exposure == Exposure::Flatten
+            || (inherited && !options.explicit_exposure && !collection_view))
 }
 
 fn intersect(parent: ApiGeneration, child: ApiGeneration) -> ApiGeneration {
@@ -115,13 +108,7 @@ fn expand(
                 };
                 let generation = intersect(generation, child.options.generation);
                 let offset = offset + child.offset;
-                if expands(
-                    plan,
-                    child.ty,
-                    child.options.exposure,
-                    child.options.explicit_exposure,
-                    true,
-                ) {
+                if expands(plan, child.ty, &child.options, true) {
                     expand(plan, child, &path, offset, generation, result)?;
                 } else {
                     result
@@ -151,13 +138,7 @@ fn expand(
                     context: format!("{}[*]", path.context),
                 };
                 let offset = offset + index * node.layout.size();
-                if expands(
-                    plan,
-                    *element,
-                    node.options.exposure,
-                    node.options.explicit_exposure,
-                    true,
-                ) {
+                if expands(plan, *element, &node.options, true) {
                     expand(plan, &child, &path, offset, generation, result)?;
                 } else {
                     let mut element = child.clone();

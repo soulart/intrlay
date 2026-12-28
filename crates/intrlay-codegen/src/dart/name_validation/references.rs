@@ -24,10 +24,10 @@ pub(super) fn view(plan: &TypeGraph, id: Id) -> Result<BTreeSet<String>, Generat
     let mut references = References::new(plan);
     let node = &plan.nodes[id];
     if node.options.generation.create {
-        references.input(id);
-        references.codec("write", id)?;
-        if plan.has_payload(id) {
-            references.codec("measure", id)?;
+        references.input(node.codec);
+        references.codec("write", node.codec)?;
+        if plan.has_payload(node.codec) {
+            references.codec("measure", node.codec)?;
         }
     }
     if node.options.value_generation().setters && !plan.has_payload(id) {

@@ -73,7 +73,7 @@ declare const indexedOnly: IndexedOnlyView;
 indexedOnly.items.setId(0, indexedOnly.items.getId(0));
 indexedOnly.items.setLanesComponent(0, 1, 2);
 indexedOnly.items.setDirectComponent(0, 2, 3);
-// @ts-expect-error indexed_only omits the whole-element getter.
+// @ts-expect-error element_getter = false omits the whole-element getter.
 indexedOnly.items.get(0);
 // @ts-expect-error Automatic numeric arrays do not imply component helpers.
 indexedOnly.items.getPlainComponent(0, 0);

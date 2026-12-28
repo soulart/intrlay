@@ -64,7 +64,7 @@ struct Fixture {
     absent: Mixed<Flat>,
     missing_inner: Mixed<Flat>,
     values: Vec<TenBoxes>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     items: Vec<Item>,
     cached: Mixed<Child>,
     projected: Mixed<Projected>,
@@ -77,7 +77,7 @@ struct Fixture {
     after: u8,
     #[intrlay(project = "f32")]
     empty_items: Vec<Empty>,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: Mixed<Flat>,
 }
 

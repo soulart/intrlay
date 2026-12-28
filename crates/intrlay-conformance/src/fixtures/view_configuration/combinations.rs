@@ -9,20 +9,16 @@ use intrlay_codegen::generate;
 use super::{Fixtures, Point};
 
 #[derive(Intrlay)]
-#[intrlay(
-    generate_component_accessors = true,
-    generate_byte_range_accessors = true,
-    generate_value_accessors = false
-)]
+#[intrlay(accessors(components = true, byte_range = true, value = false))]
 struct HelperDefaults {
     values: [f32; 2],
 }
 
 #[derive(Intrlay)]
 struct SharedHelpers {
-    #[intrlay(generate_value_accessors = true, view(generate_setters = false))]
+    #[intrlay(accessors(value = true), view(generate(setters = false)))]
     first: HelperDefaults,
-    #[intrlay(generate_value_accessors = true)]
+    #[intrlay(accessors(value = true))]
     second: HelperDefaults,
 }
 
@@ -30,19 +26,15 @@ struct SharedHelpers {
 struct FlattenedRanges {
     #[intrlay(
         project = "flatten",
-        view(
-            generate_value_accessors = false,
-            generate_byte_range_accessors = true,
-            generate_setters = false,
-        )
+        view(accessors(value = false, byte_range = true), generate(setters = false))
     )]
     points: [Point; 2],
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_getters = false, generate_setters = false)]
+#[intrlay(generate(getters = false, setters = false))]
 struct OmittedFlatten {
-    #[intrlay(project = "flatten", view(generate_setters = false))]
+    #[intrlay(project = "flatten", view(generate(setters = false)))]
     point: Point,
 }
 
@@ -50,8 +42,8 @@ struct OmittedFlatten {
 struct InheritedFlatten {
     #[intrlay(
         project = "flatten",
-        generate_byte_range_accessors = true,
-        view(generate_setters = false)
+        accessors(byte_range = true),
+        view(generate(setters = false))
     )]
     point: Point,
 }
@@ -66,13 +58,13 @@ struct BoxedWrapper(Box<Point>);
 
 #[derive(Intrlay)]
 struct TransparentUser {
-    #[intrlay(view(generate_setters = false))]
+    #[intrlay(view(generate(setters = false)))]
     point: Wrapped,
-    #[intrlay(view(generate_setters = false))]
+    #[intrlay(view(generate(setters = false)))]
     boxed: BoxedWrapper,
-    #[intrlay(view(generate_setters = false))]
+    #[intrlay(view(generate(setters = false)))]
     optional: Option<Wrapped>,
-    #[intrlay(view(elements(generate_setters = false)))]
+    #[intrlay(view(elements(generate(setters = false))))]
     items: Vec<Wrapped>,
 }
 
@@ -95,17 +87,11 @@ struct NumericRoot([f32; 2]);
 #[derive(Intrlay)]
 struct MergedViews {
     #[intrlay(view(
-        generate_getters = true,
-        generate_setters = false,
-        generate_value_accessors = false,
-        generate_byte_range_accessors = true,
+        generate(getters = true, setters = false),
+        accessors(value = false, byte_range = true)
     ))]
     a: Item,
-    #[intrlay(view(
-        generate_getters = false,
-        generate_setters = false,
-        generate_value_accessors = true,
-    ))]
+    #[intrlay(view(generate(getters = false, setters = false), accessors(value = true)))]
     b: Item,
 }
 

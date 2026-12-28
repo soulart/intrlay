@@ -28,7 +28,7 @@ struct Renamed {
 
 #[derive(Intrlay)]
 struct RenamedList {
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     items: Vec<Renamed>,
 }
 
@@ -51,7 +51,7 @@ struct ProjectionSet {
     optional: Option<PaddedScalar>,
     boxed: Box<PaddedScalar>,
     elements: Vec<PaddedScalar>,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: Option<PaddedScalar>,
 }
 
@@ -64,9 +64,9 @@ struct WrappedScalars {
     missing_inner: Option<Box<Option<u32>>>,
     items: Vec<Option<Box<u32>>>,
     fixed: [Option<u32>; 2],
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: Option<u32>,
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     write_only: Option<u32>,
 }
 
@@ -233,13 +233,13 @@ struct NestedEnumValues {
     boxed: Box<PaddedState>,
     fixed: [PaddedState; 2],
     states: Vec<PaddedState>,
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     indexed: Vec<EnumEntry>,
     #[intrlay(project = "u32")]
     projected: [PaddedState; 2],
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     write_only: PaddedState,
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: PaddedState,
 }
 
@@ -408,7 +408,7 @@ enum NestedBuffers {
 
 #[derive(Intrlay)]
 struct SetterNames {
-    #[intrlay(dart(generate_getters = false))]
+    #[intrlay(dart(generate(getters = false)))]
     value: u32,
     set_value: u32,
 }
@@ -425,7 +425,7 @@ struct Root {
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate_component_accessors = true)]
+#[intrlay(accessors(components = true))]
 struct NumericItem {
     id: u32,
     position: [f32; 3],
@@ -434,33 +434,33 @@ struct NumericItem {
     #[intrlay(project = "f32")]
     weights: Vec<f32>,
     wide: [u64; 2],
-    #[intrlay(generate_setters = false)]
+    #[intrlay(generate(setters = false))]
     read_only: [f32; 2],
-    #[intrlay(generate_getters = false)]
+    #[intrlay(generate(getters = false))]
     write_only: [i16; 2],
 }
 
 #[derive(Intrlay)]
 struct NumericItems {
-    #[intrlay(project = "indexed")]
+    #[intrlay(view(indexed_fields = true))]
     items: Vec<NumericItem>,
 }
 
 #[derive(Intrlay)]
 struct ComponentCollision {
-    #[intrlay(generate_component_accessors = true)]
+    #[intrlay(accessors(components = true))]
     position: [f32; 3],
     position_component: f32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct ReadElement {
     value: f32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(create = false, generate_setters = false)]
+#[intrlay(generate(create = false, setters = false))]
 struct ReadFrame {
     values: Vec<ReadElement>,
 }
@@ -496,7 +496,7 @@ fn anonymous_collections_inherit_code_size_hints() -> Result<(), Box<dyn Error>>
 fn numeric_component_names_are_validated() {
     #[derive(Intrlay)]
     struct Items {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         values: Vec<ComponentCollision>,
     }
     let mut registry = Registry::new();
@@ -958,7 +958,7 @@ fn reject_native_enum_collisions_and_invalid_namespaces() {
 fn reject_indexed_names_that_collide_after_method_casing() {
     #[derive(Intrlay)]
     struct Items {
-        #[intrlay(project = "indexed_only")]
+        #[intrlay(view(indexed_fields = true, element_getter = false))]
         values: Vec<IndexedCollision>,
     }
     let mut registry = Registry::new();

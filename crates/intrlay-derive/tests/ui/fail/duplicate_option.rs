@@ -1,4 +1,4 @@
 #[derive(wire::Intrlay)]
-#[intrlay(generate_setters=false, generate_setters=true)]
+#[intrlay(generate(setters = false, setters = true))]
 struct Value(u32);
 fn main() {}

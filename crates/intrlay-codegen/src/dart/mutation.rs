@@ -1,8 +1,19 @@
 use crate::plan::{Kind, Mutation, MutationStep, TypeGraph};
 use std::fmt::Write;
 
-pub(super) fn body(plan: &TypeGraph, mutation: &Mutation, offset: &str) -> String {
+pub(super) fn body(
+    plan: &TypeGraph,
+    mutation: &Mutation,
+    offset: &str,
+    tag: Option<(u32, &str)>,
+) -> String {
     let mut code = String::new();
+    if let Some((tag, tag_offset)) = tag {
+        let _ = writeln!(
+            code,
+            "if (this.$[storage].u32({tag_offset}) != {tag}) return;"
+        );
+    }
     let position = if mutation.steps.is_empty() {
         offset
     } else {

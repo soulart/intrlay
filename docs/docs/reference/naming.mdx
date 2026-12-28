@@ -43,7 +43,7 @@ types for construction without a separate `Drawing` value type.
 
 TypeScript, Python, and Dart omit unused record and payload-enum input types.
 Their presence follows construction and mutation dependencies, rather than
-`create` alone; see [Accessor generation](annotations.mdx#accessor-generation-and-construction).
+`generate(create = ...)` alone. See [Accessor generation](annotations.mdx#accessor-generation-and-construction).
 
 The suffixes describe representation, not ownership guarantees. A C++ input can
 own a vector or borrow a span; a Rust input can borrow fields independently.
