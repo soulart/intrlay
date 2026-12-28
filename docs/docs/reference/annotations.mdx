@@ -96,7 +96,7 @@ options default to `true`.
 | `create` | Omit public size calculation and construction factories for this type | All |
 | `getters` | Omit value getters and read helpers | TypeScript, Python, Dart |
 | `setters` | Omit setters and replacement methods | TypeScript, Python, Dart |
-| `rebind` | Omit [view reuse](../concepts/storage.mdx#reuse-a-view) methods | TypeScript, Python, Dart |
+| `reuse` | Omit `wrap` and [reusable getters](../concepts/storage.mdx#reuse-a-view) | TypeScript, Python, Dart |
 
 For example, an application that only reads incoming frames can omit their
 factories and setters.
@@ -212,11 +212,11 @@ On a collection field such as `points: Vec<Point>`, choose the scope of
 
 | Omit | Rust | C++ |
 | --- | --- | --- |
-| Parent's `getPointsInto` | `generate(rebind = false)` | `generate.rebind = false` |
-| Collection's `rebind` and `getInto` | `view(generate(rebind = false))` | `view.generate.rebind = false` |
+| Parent's `getPointsInto` | `generate(reuse = false)` | `generate.reuse = false` |
+| Collection's `wrap` and `getInto` | `view(generate(reuse = false))` | `view.generate.reuse = false` |
 
 A reusable getter needs a use that requests both reading and reuse, and a
-destination that supports `rebind`.
+destination that supports `wrap`. Reuse is independent of `generate(create = false)`.
 
 Compatible views share the operations requested by all reachable uses.
 Exporting the child also requests its declared API.

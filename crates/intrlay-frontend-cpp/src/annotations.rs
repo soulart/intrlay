@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn field_and_child_generation_are_independent() -> Result<(), FrontendError> {
         let annotation = Annotation::parse_text(
-            ["intrlay:generate.rebind=false,view.generate.rebind=true,view.indexed_fields=true,view.element_getter=false,dart.view.element_getter=true"].into_iter(),
+            ["intrlay:generate.reuse=false,view.generate.reuse=true,view.indexed_fields=true,view.element_getter=false,dart.view.element_getter=true"].into_iter(),
             EntityKind::FieldDecl,
         )?;
         for language in LANGUAGES {
@@ -352,11 +352,11 @@ mod tests {
                 continue;
             }
             let target = &annotation.targets[&language];
-            assert_eq!(target.generate_rebind, Some(false));
+            assert_eq!(target.generate_reuse, Some(false));
             let Some(view) = &target.view else {
                 panic!("view options expected");
             };
-            assert_eq!(view.generate_rebind, Some(true));
+            assert_eq!(view.generate_reuse, Some(true));
             assert_eq!(view.indexed_fields, Some(true));
             assert_eq!(view.element_getter, Some(language == Language::Dart));
         }
@@ -389,7 +389,7 @@ mod tests {
     fn rejects_ignored_or_conflicting_options() {
         for text in [
             "intrlay:generate.setters=false,generate.setters=true",
-            "intrlay:cpp.generate.rebind=false",
+            "intrlay:cpp.generate.reuse=false",
             "intrlay:project=fields,project=flatten",
             "intrlay:project=indexed",
             "intrlay:project=indexed_only",

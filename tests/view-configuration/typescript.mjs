@@ -33,17 +33,17 @@ const bytes = () => new Uint8Array(fs.readFileSync("target/view-configuration/re
 const policy = reuse.ReusePolicyView.create({
     points: [{ x: 1, y: 2 }],
     fixed: [{ x: 3, y: 4 }, { x: 5, y: 6 }],
-    pinned: [{ rebind: 7 }],
+    pinned: [{ wrap: 7 }],
 });
-assert.equal("rebind" in policy, false);
+assert.equal("wrap" in reuse.ReusePolicyView, false);
 assert.equal("getFixedInto" in policy, false);
-assert.equal("rebind" in policy.points, false);
+assert.equal("wrap" in policy.points.constructor, false);
 assert.equal("getInto" in policy.points, false);
 assert.equal("getInto" in policy.pinned, false);
-assert.equal(policy.pinned.get(0).rebind, 7);
+assert.equal(policy.pinned.get(0).wrap, 7);
 const reused = policy.points.get(0);
 assert.equal(reused.x, 1);
-policy.fixed.getInto(1, reused);
+assert.equal(policy.fixed.getInto(1, reused), reused);
 assert.equal(reused.x, 5);
 
 const collections = reuse.CollectionsView.create({
@@ -68,12 +68,15 @@ const nestedReuse = reuse.NestedView.create({
     choices: [{ kind: 0 }, { kind: 1, point: { x: 11, y: 12 } }],
 });
 assert.equal("getPinnedInto" in nestedReuse, false);
-assert.equal(nestedReuse.optional.getInto(1, reused), true);
-assert.equal(nestedReuse.optional.getInto(0, reused), false);
+assert.equal(nestedReuse.optional.getInto(0), undefined);
+assert.equal(nestedReuse.optional.getInto(1).x, 9);
+assert.equal(nestedReuse.optional.getInto(1, reused), reused);
+assert.equal(nestedReuse.optional.getInto(0, reused), undefined);
 assert.equal(reused.x, 9);
 assert.equal("get" in nestedReuse.choices, false);
-assert.equal(nestedReuse.choices.getPointPointInto(1, reused), true);
-assert.equal(nestedReuse.choices.getPointPointInto(0, reused), false);
+assert.equal(nestedReuse.choices.getPointPointInto(1).x, 11);
+assert.equal(nestedReuse.choices.getPointPointInto(1, reused), reused);
+assert.equal(nestedReuse.choices.getPointPointInto(0, reused), undefined);
 assert.equal(reused.x, 11);
 
 const sample = new read.ReadFrameView(bytes());
@@ -87,19 +90,19 @@ for (const [point, expected] of [
 }
 assert.equal("setPosition" in sample, false);
 assert.equal("set" in sample.points, false);
-const destination = sample.points.get(0);
-assert.equal(sample.getOptionalInto(destination), true);
+const destination = sample.points.getInto(0);
+assert.equal(sample.getOptionalInto(destination), destination);
 assert.equal(destination.x, 4);
-assert.equal(sample.choice.getPointPointInto(destination), true);
+assert.equal(sample.choice.getPointPointInto(destination), destination);
 assert.equal(destination.x, 12);
-const branch = sample.branch;
-branch.getPositionInto(destination);
+const branch = sample.getBranchInto();
+assert.equal(branch.getPositionInto(destination), destination);
 assert.equal(destination.x, 14);
-assert.equal(branch.getNextInto(branch), true);
-assert.equal(branch.getNextInto(branch), false);
+assert.equal(branch.getNextInto(branch), branch);
+assert.equal(branch.getNextInto(branch), undefined);
 assert.equal(branch.position.x, 16);
 const sequence = new read.ReadFrameView(bytes()).points;
-sample.getPointsInto(sequence);
+assert.equal(sample.getPointsInto(sequence), sequence);
 assert.equal(sequence.storage, sample.storage);
 assert.equal(sequence.get(0).x, 6);
 
@@ -245,9 +248,9 @@ const wrapped = collectionPolicy.WrappedCollectionsView.create({
     optional: pair, boxed: pair, inherited: pair, omitted: pair, points: pair, fixed: pair,
 });
 const rangeView = wrapped.boxed;
-assert.equal(wrapped.getOptionalInto(rangeView), true);
+assert.equal(wrapped.getOptionalInto(rangeView), rangeView);
 assert.equal(rangeView.getXByteOffset(1), wrapped.optional.getXByteOffset(1));
-wrapped.getInheritedInto(rangeView);
+assert.equal(wrapped.getInheritedInto(rangeView), rangeView);
 assert.equal(rangeView.getXByteOffset(1), wrapped.inherited.getXByteOffset(1));
 for (const range of [wrapped.optional, wrapped.boxed, wrapped.inherited]) {
     assert.equal(wrapped.storage.f32[range.getXByteOffset(1) >>> 2], 3);

@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
+    api::{Accessor, CollectionAccessors, ReuseSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, Variant, WriterParameters},
 };
 
@@ -521,7 +521,7 @@ fn view(
         "",
     )?;
     // Keep storage only for emitted operations, not for disabled accessors.
-    let reusable = node.options.emits_rebind();
+    let reusable = node.options.emits_wrap();
     let (binding, declaration, modifier) = if reusable {
         ("$[bound_storage]", "private $[bound_storage]", "")
     } else {
@@ -529,17 +529,18 @@ fn view(
     };
     let mut fields = String::new();
     let mut initializers = String::new();
+    let mut updates = String::new();
     for (key, value) in [
         ("offset", "offset"),
-        (
-            "element_offset",
-            "offset + this.$[storage].u32[offset >>> 2]!",
-        ),
-        ("element_count", "this.$[storage].u32[(offset >>> 2) + 1]!"),
+        ("element_offset", "offset + storage.u32[offset >>> 2]!"),
+        ("element_count", "storage.u32[(offset >>> 2) + 1]!"),
     ] {
         if storage.fields().contains(&key) {
             write!(fields, "\n    private {modifier}$[{key}]: number;")?;
             write!(initializers, "\n        this.$[{key}] = {value};")?;
+            if reusable {
+                write!(updates, "\n        reuse.$[{key}] = {value};")?;
+            }
         }
     }
     let offset = if initializers.is_empty() {
@@ -549,14 +550,24 @@ fn view(
     };
     writeln!(
         output,
-        "export class {name} {{\n    public static readonly $[byte_size] = {};\n    public static readonly $[alignment] = {};\n    {declaration}: intrlay.Storage;{fields}\n\n    public constructor(bytes: globalThis.Uint8Array | intrlay.Storage, {offset} = 0) {{\n        this.{binding} = bytes instanceof intrlay.Storage ? bytes : new intrlay.Storage(bytes);{initializers}\n    }}",
+        "export class {name} {{\n    public static readonly $[byte_size] = {};\n    public static readonly $[alignment] = {};\n    {declaration}: intrlay.Storage;{fields}\n\n    public constructor(bytes: globalThis.Uint8Array | intrlay.Storage, {offset} = 0) {{\n        const storage = bytes instanceof intrlay.Storage ? bytes : new intrlay.Storage(bytes);\n        this.{binding} = storage;{initializers}\n    }}",
         node.layout.size(),
         node.buffer_alignment,
     )?;
     if reusable {
         writeln!(
             output,
-            "\n    public get $[storage](): intrlay.Storage {{ return this.$[bound_storage]; }}\n\n    public $[rebind](storage: intrlay.Storage, {offset} = 0): void {{\n        this.$[bound_storage] = storage;{initializers}\n    }}"
+            r"
+    public get $[storage](): intrlay.Storage {{ return this.$[bound_storage]; }}
+
+    public static $[wrap](storage: intrlay.Storage, reuse?: {name}, offset = 0): {name} {{
+        if (reuse === undefined) {{
+            return new {name}(storage, offset);
+        }}
+
+        reuse.$[bound_storage] = storage;{updates}
+        return reuse;
+    }}"
         )?;
     }
     if node.options.generation.create {
@@ -706,7 +717,7 @@ fn view_members(
                     getter,
                     "this.$[offset]",
                     None,
-                    RebindSource::Field,
+                    ReuseSource::Field,
                 )?;
             }
         }
@@ -783,7 +794,7 @@ fn field_view(
             getter,
             &position,
             tag.map(|tag| (tag, "this.$[offset]")),
-            RebindSource::Field,
+            ReuseSource::Field,
         )?;
     }
     Ok(())
@@ -1009,7 +1020,7 @@ fn sequence_view(
         )?;
     }
     if let Some(getter) = &api.get_into {
-        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
+        field_helpers::get_into(output, plan, getter, &offset, None, ReuseSource::Element)?;
     }
     // Indexed projections add field helpers without changing the wire type.
     indexed::fields(output, plan, node, element, &position)

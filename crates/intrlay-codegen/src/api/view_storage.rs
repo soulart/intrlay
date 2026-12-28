@@ -9,7 +9,7 @@ use crate::{
 
 use super::{Accessor, CollectionAccessors, IndexedAccessors};
 
-/// A variable-length collection reads its layout once on construction or rebind.
+/// A variable-length collection reads its layout once when created or reused.
 /// A length-only view never needs to follow the payload pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewStorage {

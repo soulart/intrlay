@@ -88,7 +88,7 @@ pub fn set_flag(
         match path {
             "generate.getters" => &mut view.generate_getters,
             "generate.setters" => &mut view.generate_setters,
-            "generate.rebind" => &mut view.generate_rebind,
+            "generate.reuse" => &mut view.generate_reuse,
             "accessors.components" => &mut view.generate_component_accessors,
             "accessors.byte_range" => &mut view.generate_byte_range_accessors,
             "accessors.value" => &mut view.generate_value_accessors,
@@ -107,7 +107,7 @@ pub fn set_flag(
             "generate.create" => &mut target.create,
             "generate.getters" => &mut target.generate_getters,
             "generate.setters" => &mut target.generate_setters,
-            "generate.rebind" => &mut target.generate_rebind,
+            "generate.reuse" => &mut target.generate_reuse,
             "accessors.components" => &mut target.generate_component_accessors,
             "accessors.byte_range" => &mut target.generate_byte_range_accessors,
             "accessors.value" => &mut target.generate_value_accessors,
@@ -132,7 +132,7 @@ pub fn resolve_targets(common: &TargetOptions, targets: &mut BTreeMap<Language, 
             target.exposure = common.exposure;
             target.generate_getters = target.generate_getters.or(common.generate_getters);
             target.generate_setters = target.generate_setters.or(common.generate_setters);
-            target.generate_rebind = target.generate_rebind.or(common.generate_rebind);
+            target.generate_reuse = target.generate_reuse.or(common.generate_reuse);
             target.generate_component_accessors = target
                 .generate_component_accessors
                 .or(common.generate_component_accessors);

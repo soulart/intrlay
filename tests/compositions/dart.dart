@@ -13,7 +13,7 @@ void check(bool value) { if (!value) throw StateError('composition regression');
 Float32List padded(double value) => Float32List.fromList([value, 0, 0, 0]);
 
 void main() {
-  checkRebind();
+  checkReuse();
   checkNumericOwners();
   final containers = ContainersView.create(ContainersInput(
     label: 'containers 🦀', items: [(11, 'first'), (22, 'second')], pair: (7, 91),
@@ -240,7 +240,14 @@ void checkNestedEnums() {
   check(reopened.projected[4] == enums.PaddedState.Middle.tag);
 }
 
-void checkRebind() {
+void checkReuse() {
+  final pair = intrlay.Storage(Uint8List(8));
+  pair.data.setUint32(0, 18, Endian.little);
+  pair.data.setUint32(4, 42, Endian.little);
+  final root = SharedView.wrap(pair);
+  check(identical(root.storage, pair) && root.value == 18);
+  check(identical(SharedView.wrap(pair, root, 4), root) && root.value == 42);
+
   const first = ReusableRowInput(values: intrlay.SequenceInput.from([10, 20]), child: SharedInput(value: 1));
   const last = ReusableRowInput(values: intrlay.SequenceInput.from([30]), child: SharedInput(value: 2));
   const value = ReusableBatchInput(rows: [first, last], row: first);
@@ -261,20 +268,21 @@ void checkRebind() {
       throw StateError('writeInto accepted an invalid buffer');
     } on ArgumentError { /* Expected capacity or alignment rejection. */ }
   }
-  final rows = batch.rows;
-  final item = batch.row;
+  final rows = batch.getRowsInto();
+  final item = batch.getRowInto();
+  check(!identical(batch.getRowInto(), item));
   final oldChild = item.child;
   final oldValues = item.values;
   check(!identical(item.values, oldValues));
-  rows.getInto(1, item);
+  check(identical(rows.getInto(1, item), item));
   check(item.values.single == 30 && item.child!.value == 2);
   check(oldChild!.value == 1 && oldValues.first == 10 && batch.row.child!.value == 1);
   const empty = ReusableRowInput(values: intrlay.SequenceInput.from([]), child: null);
   final other = ReusableBatchView.create(const ReusableBatchInput(rows: [empty], row: last));
-  batch.rebind(other.storage);
+  check(identical(ReusableBatchView.wrap(other.storage, batch), batch));
   check(batch.row.child!.value == 2 && rows.length == 2);
-  rows.rebind(other.storage);
+  check(identical(batch.getRowsInto(rows), rows));
   check(rows.length == 1);
-  rows.getInto(0, item);
+  check(identical(rows.getInto(0, item), item));
   check(item.values.isEmpty && item.child == null);
 }

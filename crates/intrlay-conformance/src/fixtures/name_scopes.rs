@@ -3007,10 +3007,12 @@ fn cpp_view_scopes_reserve_actual_template_alias_and_macro_names() -> Result<(),
 }
 
 #[test]
-fn reusable_views_reserve_rebind_in_reference_languages() -> Result<(), Box<dyn Error>> {
-    let source = schema(record("Root", vec![scalar("rebind")]));
+fn wrap_reserves_a_name_only_with_reuse() -> Result<(), Box<dyn Error>> {
     for language in [Language::TypeScript, Language::Dart, Language::Python] {
-        rejects(&source, language, GenerateOptions::default(), "rebind")?;
+        let mut source = reference_schema(language, "wrap");
+        rejects(&source, language, GenerateOptions::default(), "wrap")?;
+        root_options(&mut source, language)?.generate_reuse = Some(false);
+        generate(&source, language)?;
     }
     Ok(())
 }

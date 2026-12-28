@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{documentation, scalar_type};
 use crate::{
     GenerateError,
-    api::{FieldHelpers, RebindGetter, RebindSource},
+    api::{FieldHelpers, ReusableGetter, ReuseSource},
     plan::{ByteRange, Field, Region, RegionStep, TypeGraph},
 };
 
@@ -73,33 +73,28 @@ pub(super) fn emit(
 pub(super) fn get_into(
     output: &mut String,
     plan: &TypeGraph,
-    getter: &RebindGetter,
+    getter: &ReusableGetter,
     offset: &str,
     tag: Option<(u32, &str)>,
-    source: RebindSource<'_>,
+    source: ReuseSource<'_>,
 ) -> Result<(), GenerateError> {
     let region = &getter.region;
     let conditional = tag.is_some() || region.optional();
-    let docs = source.docs(conditional);
+    let docs = source.docs(conditional, "None");
     let name = &getter.name;
-    let target = plan.view_name(region.target);
-    let result = if conditional {
-        "_builtins.bool"
-    } else {
-        "None"
-    };
-    let index = if matches!(source, RebindSource::Field) {
+    let target = super::names::reference(&plan.view_name(region.target));
+    let optional = if conditional { " | None" } else { "" };
+    let index = if matches!(source, ReuseSource::Field) {
         ""
     } else {
         "index: _builtins.int, "
     };
     writeln!(
         output,
-        "\n    def {name}(self, {index}result: {}) -> {result}:",
-        super::names::reference(&target)
+        "\n    def {name}(self, {index}reuse: {target} | None = None) -> {target}{optional}:"
     )?;
     documentation::write(output, &docs, "        ")?;
-    if matches!(source, RebindSource::Element) {
+    if matches!(source, ReuseSource::Element) {
         writeln!(
             output,
             "        if index < 0 or index >= _builtins.len(self):\n            raise _builtins.IndexError(index)"
@@ -108,7 +103,7 @@ pub(super) fn get_into(
     let address = if tag.is_none() && region.steps.is_empty() {
         offset
     } else {
-        let prefix = position(region, offset, tag, "False");
+        let prefix = position(region, offset, tag, "None");
         writeln!(
             output,
             "        {}",
@@ -116,10 +111,10 @@ pub(super) fn get_into(
         )?;
         "position"
     };
-    writeln!(output, "        result.$[rebind](self._storage, {address})")?;
-    if conditional {
-        writeln!(output, "        return True")?;
-    }
+    writeln!(
+        output,
+        "        return {target}.$[wrap](self._storage, reuse, {address})"
+    )?;
     Ok(())
 }
 

@@ -92,8 +92,7 @@ fn infrastructure(
     let mut instances = Scope::new(plan);
     instances.reserve("constructor", "view constructor");
     instances.runtime_member("storage", "view instance infrastructure")?;
-    if node.options.emits_rebind() {
-        instances.runtime_member("rebind", "reusable view")?;
+    if node.options.emits_wrap() {
         instances.runtime_member("bound_storage", "reusable view storage")?;
     }
     for key in storage.fields() {
@@ -125,6 +124,9 @@ fn infrastructure(
         _ => {}
     }
     let mut statics = Scope::new(plan);
+    if node.options.emits_wrap() {
+        statics.runtime_member("wrap", "reusable view")?;
+    }
     for key in ["byte_size", "alignment"] {
         statics.runtime_member(key, "view static infrastructure")?;
     }

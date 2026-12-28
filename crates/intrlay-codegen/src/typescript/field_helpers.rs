@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{method, scalar_type, storage_index, storage_name};
 use crate::{
     GenerateError,
-    api::{FieldHelpers, RebindGetter, RebindSource},
+    api::{FieldHelpers, ReusableGetter, ReuseSource},
     plan::{ByteRange, Field, Region, RegionStep, TypeGraph},
 };
 
@@ -68,18 +68,18 @@ pub(super) fn emit(
 pub(super) fn get_into(
     output: &mut String,
     plan: &TypeGraph,
-    getter: &RebindGetter,
+    getter: &ReusableGetter,
     offset: &str,
     tag: Option<(u32, &str)>,
-    source: RebindSource<'_>,
+    source: ReuseSource<'_>,
 ) -> Result<(), GenerateError> {
     let region = &getter.region;
     let conditional = tag.is_some() || region.optional();
-    let docs = source.docs(conditional);
+    let docs = source.docs(conditional, "undefined");
     let name = &getter.name;
     let target = plan.view_name(region.target);
-    let result = if conditional { "boolean" } else { "void" };
-    let index = if matches!(source, RebindSource::Field) {
+    let optional = if conditional { " | undefined" } else { "" };
+    let index = if matches!(source, ReuseSource::Field) {
         ""
     } else {
         "index: number, "
@@ -88,17 +88,17 @@ pub(super) fn get_into(
     let address = if tag.is_none() && region.steps.is_empty() {
         offset
     } else {
-        body = position(region, offset, tag, " false", " false");
+        body = position(region, offset, tag, " undefined", " undefined");
         "position"
     };
-    write!(body, "result.$[rebind](this.$[storage], {address});")?;
-    if conditional {
-        body.push_str("\nreturn true;");
-    }
+    write!(
+        body,
+        "return {target}.$[wrap](this.$[storage], reuse, {address});"
+    )?;
     writeln!(output)?;
     method(
         output,
-        &format!("public {name}({index}result: {target}): {result}"),
+        &format!("public {name}({index}reuse?: {target}): {target}{optional}"),
         &body,
         &docs,
     )

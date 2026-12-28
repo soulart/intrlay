@@ -118,7 +118,7 @@ fn projection_requests_do_not_expand_the_ordinary_view() -> Result<(), Box<dyn s
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate(rebind = false))]
+#[intrlay(generate(reuse = false))]
 struct Pinned {
     leaf: Option<Point>,
 }

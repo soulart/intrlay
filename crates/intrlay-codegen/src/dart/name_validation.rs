@@ -148,8 +148,8 @@ fn infrastructure(
     for key in ["byte_size", "alignment", "storage"] {
         members.runtime_member(key, "view infrastructure")?;
     }
-    if node.options.emits_rebind() {
-        members.runtime_member("rebind", "reusable view")?;
+    if node.options.emits_wrap() {
+        members.runtime_member("wrap", "reusable view")?;
         members.runtime_member("bound_storage", "reusable view storage")?;
     }
     if node.options.generation.create {

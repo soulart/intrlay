@@ -6,14 +6,14 @@ use crate::plan::{Field, Id, Kind, Region, TypeGraph};
 
 /// Indexed fields retain their source documentation and index precondition.
 #[derive(Clone, Copy)]
-pub enum RebindSource<'a> {
+pub enum ReuseSource<'a> {
     Field,
     Indexed(&'a Field),
     Element,
 }
 
-impl RebindSource<'_> {
-    pub fn docs(self, conditional: bool) -> String {
+impl ReuseSource<'_> {
+    pub fn docs(self, conditional: bool, absent: &str) -> String {
         let docs = match self {
             Self::Indexed(field) => TypeGraph::indexed_field_docs(field, false),
             Self::Field | Self::Element => String::new(),
@@ -21,7 +21,9 @@ impl RebindSource<'_> {
         if conditional {
             crate::documentation::with_note(
                 &docs,
-                "Returns false and leaves the destination unchanged when the value is absent.",
+                &format!(
+                    "Returns {absent} without changing the supplied view when the value is absent."
+                ),
             )
         } else {
             docs
@@ -29,12 +31,12 @@ impl RebindSource<'_> {
     }
 }
 
-pub struct RebindGetter {
+pub struct ReusableGetter {
     pub name: String,
     pub region: Region,
 }
 
-impl RebindGetter {
+impl ReusableGetter {
     pub(super) fn resolve(
         plan: &TypeGraph,
         id: Id,
@@ -53,7 +55,7 @@ impl RebindGetter {
                 target.kind,
                 Kind::Record(_) | Kind::Enum(_) | Kind::Sequence(_) | Kind::Array { .. }
             )
-            || !target.options.emits_rebind()
+            || !target.options.emits_wrap()
         {
             return None;
         }

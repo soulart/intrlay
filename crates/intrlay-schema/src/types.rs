@@ -155,8 +155,8 @@ pub struct ViewOptions {
     pub generate_getters: Option<bool>,
     /// Request setters and mutation helpers.
     pub generate_setters: Option<bool>,
-    /// Request view rebinding and getters that reuse a destination view.
-    pub generate_rebind: Option<bool>,
+    /// Request a view's wrap method and getters that reuse an existing view.
+    pub generate_reuse: Option<bool>,
     /// Request direct numeric component accessors.
     pub generate_component_accessors: Option<bool>,
     /// Request byte offset and byte length accessors.
@@ -177,7 +177,7 @@ impl ViewOptions {
     pub fn override_with(&mut self, other: &Self) {
         self.generate_getters = other.generate_getters.or(self.generate_getters);
         self.generate_setters = other.generate_setters.or(self.generate_setters);
-        self.generate_rebind = other.generate_rebind.or(self.generate_rebind);
+        self.generate_reuse = other.generate_reuse.or(self.generate_reuse);
         self.generate_component_accessors = other
             .generate_component_accessors
             .or(self.generate_component_accessors);
@@ -226,7 +226,7 @@ pub struct TargetOptions {
     pub generate_setters: Option<bool>,
     /// Request reuse of this view in TypeScript, Python, and Dart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generate_rebind: Option<bool>,
+    pub generate_reuse: Option<bool>,
     /// Emit numeric-lane helpers on ordinary fields and indexed collections.
     /// Getters/setters still follow their respective emission hints. Defaults to false.
     pub generate_component_accessors: Option<bool>,

@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{input_type, load, method, mutation, output_type};
 use crate::{
     GenerateError,
-    api::{IndexedAccessors, RebindSource},
+    api::{IndexedAccessors, ReuseSource},
     plan::{Id, Node, TypeGraph},
 };
 
@@ -87,7 +87,7 @@ pub(super) fn fields(
                     getter,
                     &p,
                     tag,
-                    RebindSource::Indexed(field),
+                    ReuseSource::Indexed(field),
                 )?;
             }
         }

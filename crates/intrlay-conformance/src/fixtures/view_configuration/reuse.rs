@@ -1,5 +1,5 @@
 //! A reusable getter needs a single use requesting both operations and a
-//! destination that can rebind.
+//! destination with a wrap method.
 
 use intrlay::{
     Intrlay,
@@ -10,16 +10,16 @@ use intrlay_codegen::generate;
 use super::{Choice, Fixtures, Point};
 
 #[derive(Intrlay)]
-#[intrlay(generate(rebind = false))]
+#[intrlay(generate(reuse = false))]
 struct Pinned {
     // This name is available when the method is absent.
-    rebind: u32,
+    wrap: u32,
 }
 
 #[derive(Intrlay)]
-#[intrlay(generate(rebind = false))]
+#[intrlay(generate(reuse = false))]
 struct ReusePolicy {
-    #[intrlay(view(generate(rebind = false)))]
+    #[intrlay(view(generate(reuse = false)))]
     points: Vec<Point>,
     fixed: [Point; 2],
     pinned: Vec<Pinned>,
@@ -27,7 +27,7 @@ struct ReusePolicy {
 
 #[derive(Intrlay)]
 struct Nested {
-    #[intrlay(view(generate(rebind = false)))]
+    #[intrlay(view(generate(reuse = false)))]
     pinned: Point,
     optional: Vec<Option<Box<Point>>>,
     #[intrlay(view(indexed_fields = true, element_getter = false))]
@@ -87,8 +87,8 @@ pub(super) fn collect(fixtures: &mut Fixtures) -> Result<(), Box<dyn std::error:
 #[derive(Intrlay)]
 struct Disabled {
     #[intrlay(
-        view(generate(rebind = false)),
-        typescript(view(generate(rebind = true)))
+        view(generate(reuse = false)),
+        typescript(view(generate(reuse = true)))
     )]
     points: Vec<Point>,
 }
@@ -103,9 +103,9 @@ fn field_and_child_reuse_are_independent() -> Result<(), Box<dyn std::error::Err
     #[derive(Intrlay)]
     struct Owner {
         #[intrlay(
-            generate(rebind = false),
-            view(generate(rebind = true)),
-            typescript(generate(rebind = true))
+            generate(reuse = false),
+            view(generate(reuse = true)),
+            typescript(generate(reuse = true))
         )]
         points: Vec<Point>,
     }
@@ -165,12 +165,13 @@ fn reuse_requests_follow_the_element_getter() -> Result<(), Box<dyn std::error::
 
 #[derive(Intrlay)]
 struct ElementOverride {
-    #[intrlay(view(elements(generate(rebind = false))))]
+    #[intrlay(view(elements(generate(reuse = false))))]
     points: [Box<Point>; 2],
 }
 
 #[test]
-fn explicit_export_can_supply_the_destination_rebind() -> Result<(), Box<dyn std::error::Error>> {
+fn explicit_export_can_supply_the_destination_wrap_method() -> Result<(), Box<dyn std::error::Error>>
+{
     for exported in [false, true] {
         let mut registry = Registry::new();
         registry.export::<ElementOverride>("ElementOverride");
@@ -191,22 +192,22 @@ struct Container {
 
 #[derive(Intrlay)]
 struct SplitUses {
-    #[intrlay(view(generate(rebind = false)))]
+    #[intrlay(view(generate(reuse = false)))]
     reader: Container,
     #[intrlay(view(generate(getters = false)))]
     writer: Container,
     #[intrlay(
-        view(generate(rebind = false)),
-        typescript(view(generate(rebind = true)))
+        view(generate(reuse = false)),
+        typescript(view(generate(reuse = true)))
     )]
     local: Point,
 }
 
 #[derive(Intrlay)]
-#[intrlay(view(generate(rebind = false)))]
+#[intrlay(view(generate(reuse = false)))]
 struct ChildDefaults {
     inherited: Point,
-    #[intrlay(view(generate(rebind = true)))]
+    #[intrlay(view(generate(reuse = true)))]
     enabled: Point,
 }
 
@@ -257,7 +258,7 @@ fn reuse_requires_a_getter_at_the_same_use_site() -> Result<(), Box<dyn std::err
         ),
     ] {
         let code = generate(&schema, language)?;
-        // The writer needs its own rebind, but only the reader requests child reads.
+        // The writer needs its own wrap method, but only the reader requests child reads.
         assert!(code.contains(writer), "{language:?}");
         assert!(!code.contains(reader), "{language:?}");
         assert!(!code.contains(child), "{language:?}");

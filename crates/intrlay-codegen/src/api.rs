@@ -5,11 +5,11 @@
 
 mod field_helpers;
 mod policy;
-mod rebind;
+mod reuse;
 mod view_storage;
 pub use field_helpers::FieldHelpers;
 pub use policy::{AccessorContext, ApiPolicy, DefaultApi, ViewName};
-pub use rebind::{RebindGetter, RebindSource};
+pub use reuse::{ReusableGetter, ReuseSource};
 pub use view_storage::ViewStorage;
 
 use intrlay_schema::ApiGeneration;
@@ -41,7 +41,7 @@ pub struct Accessor {
     pub name: String,
     pub generation: ApiGeneration,
     pub getter: bool,
-    pub get_into: Option<RebindGetter>,
+    pub get_into: Option<ReusableGetter>,
     pub setter: Option<Setter>,
     pub mutable: Option<String>,
     pub replace: Option<String>,
@@ -69,7 +69,7 @@ impl Accessor {
             false,
         );
         accessor.helpers = FieldHelpers::field(plan, node, field, &accessor.name);
-        accessor.get_into = RebindGetter::resolve(
+        accessor.get_into = ReusableGetter::resolve(
             plan,
             field.ty,
             field.options.exposure,
@@ -101,9 +101,9 @@ impl Accessor {
         let reuse = node
             .options
             .view_requests()
-            .any(|request| request.rebind && request.value_generation().getters);
+            .any(|request| request.reuse && request.value_generation().getters);
         accessor.get_into =
-            RebindGetter::resolve(plan, id, node.options.exposure, reuse, Some(&accessor.name));
+            ReusableGetter::resolve(plan, id, node.options.exposure, reuse, Some(&accessor.name));
         if let Some(setter) = &mut accessor.setter
             && !setter.property
         {
@@ -229,9 +229,9 @@ fn value_requests(
         }
         result.getters |= generation.getters;
         result.setters |= generation.setters;
-        // A setter-only use or a separate request for rebind cannot add
+        // A setter-only use or a separate request for reuse cannot add
         // a second getter to another use of the same shared view.
-        reuse |= request.rebind && request.getters && generation.getters;
+        reuse |= request.reuse && request.getters && generation.getters;
     }
     (result, reuse)
 }
@@ -240,7 +240,7 @@ fn value_requests(
 /// Backends choose named methods, operators, or language-defined special methods.
 pub struct CollectionAccessors {
     pub getter: bool,
-    pub get_into: Option<RebindGetter>,
+    pub get_into: Option<ReusableGetter>,
     pub setter: Option<Mutation>,
 }
 
@@ -256,12 +256,12 @@ impl CollectionAccessors {
                 && needs_navigation_getter(plan, element, request.value_generation())
             {
                 getter = true;
-                reuse |= request.rebind && request.getters;
+                reuse |= request.reuse && request.getters;
             }
         }
         Self {
             getter,
-            get_into: RebindGetter::resolve(
+            get_into: ReusableGetter::resolve(
                 plan,
                 element,
                 plan.nodes[element].options.exposure,
@@ -276,7 +276,7 @@ impl CollectionAccessors {
 /// Indexed field and numeric-lane methods for reference-language collections.
 pub struct IndexedAccessors {
     pub getter: Option<String>,
-    pub get_into: Option<RebindGetter>,
+    pub get_into: Option<ReusableGetter>,
     pub setter: Option<Setter>,
     pub helpers: FieldHelpers,
 }
@@ -306,7 +306,7 @@ impl IndexedAccessors {
         let helpers = FieldHelpers::indexed(plan, owner, element, field, &name);
         Self {
             getter: needs_navigation_getter(plan, field.ty, generation).then(|| method("get", "")),
-            get_into: RebindGetter::resolve(
+            get_into: ReusableGetter::resolve(
                 plan,
                 field.ty,
                 field.options.exposure,

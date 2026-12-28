@@ -71,6 +71,7 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
     let result = match key {
         "byte_size" | "alignment" => names.constant(key),
         "create"
+        | "wrap"
         | "create_in_place"
         | "write_into"
         | "compute_byte_length"
@@ -81,7 +82,6 @@ pub(crate) fn runtime_symbol(plan: &TypeGraph, key: &str) -> Result<String, Gene
         | "from_parts_unchecked" => names.method(key, true),
         "get"
         | "get_into"
-        | "rebind"
         | "copy_to"
         | "set"
         | "replace"

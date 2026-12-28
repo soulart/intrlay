@@ -32,7 +32,7 @@ creation_expected = Path('target/regressions/storage_emission_created.bin').read
 for created in [storage.CreateOnlyView.create(creation_input),
                 storage.CreateOnlyView.create_in_place(bytearray(len(creation_expected)), creation_input)]:
     assert bytes(created.storage.bytes) == creation_expected
-    created.rebind(created.storage, offset=0)
+    assert storage.CreateOnlyView.wrap(created.storage, reuse=created, offset=0) is created
     assert not hasattr(created, '_offset')
     assert not hasattr(created, '__dict__')
 assert not hasattr(storage, 'DisabledNamesView')

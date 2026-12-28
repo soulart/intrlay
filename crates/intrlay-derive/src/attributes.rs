@@ -131,7 +131,7 @@ impl Attributes {
             let exposure = exposure_tokens(target.exposure, runtime);
             let getters = optional_bool(target.generate_getters);
             let mutators = optional_bool(target.generate_setters);
-            let rebind = optional_bool(target.generate_rebind);
+            let reuse = optional_bool(target.generate_reuse);
             let components = optional_bool(target.generate_component_accessors);
             let ranges = optional_bool(target.generate_byte_range_accessors);
             let values = optional_bool(target.generate_value_accessors);
@@ -156,7 +156,7 @@ impl Attributes {
                     exposure: #exposure,
                     generate_getters: #getters,
                     generate_setters: #mutators,
-                    generate_rebind: #rebind,
+                    generate_reuse: #reuse,
                     generate_component_accessors: #components,
                     generate_byte_range_accessors: #ranges,
                     generate_value_accessors: #values,
@@ -262,7 +262,7 @@ fn exposure_tokens(exposure: Option<Exposure>, runtime: &Path) -> TokenStream {
 fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
     let getters = optional_bool(view.generate_getters);
     let setters = optional_bool(view.generate_setters);
-    let rebind = optional_bool(view.generate_rebind);
+    let reuse = optional_bool(view.generate_reuse);
     let components = optional_bool(view.generate_component_accessors);
     let ranges = optional_bool(view.generate_byte_range_accessors);
     let values = optional_bool(view.generate_value_accessors);
@@ -278,7 +278,7 @@ fn view_tokens(view: &ViewOptions, runtime: &Path) -> TokenStream {
     quote!(#runtime::schema::ViewOptions {
         generate_getters: #getters,
         generate_setters: #setters,
-        generate_rebind: #rebind,
+        generate_reuse: #reuse,
         generate_component_accessors: #components,
         generate_byte_range_accessors: #ranges,
         generate_value_accessors: #values,

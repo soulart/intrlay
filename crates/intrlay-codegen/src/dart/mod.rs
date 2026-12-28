@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
+    api::{Accessor, CollectionAccessors, ReuseSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
@@ -568,7 +568,7 @@ fn view(
         node.layout.size(),
         node.buffer_alignment
     )?;
-    binding(output, &name, storage, node.options.emits_rebind())?;
+    binding(output, &name, storage, node.options.emits_wrap())?;
     if node.options.generation.create {
         construction(output, plan, node.codec, &name)?;
     }
@@ -621,12 +621,18 @@ fn binding(
     }
     writeln!(
         output,
-        "\n  void $[rebind](intrlay.Storage storage, [core.int {offset} = 0]) {{\n    $[bound_storage] = storage;"
+        r"
+  static {name} $[wrap](intrlay.Storage storage, [{name}? reuse, core.int offset = 0]) {{
+    if (reuse == null) {{
+      return {name}._(storage, offset);
+    }}
+
+    reuse.$[bound_storage] = storage;"
     )?;
     for field in fields {
-        writeln!(output, "    {field};")?;
+        writeln!(output, "    reuse.{field};")?;
     }
-    writeln!(output, "  }}")?;
+    writeln!(output, "    return reuse;\n  }}")?;
     Ok(())
 }
 
@@ -710,7 +716,7 @@ fn view_members(
                     getter,
                     "$[offset]",
                     None,
-                    RebindSource::Field,
+                    ReuseSource::Field,
                 )?;
             }
         }
@@ -829,7 +835,7 @@ fn sequence_view(
         )?;
     }
     if let Some(getter) = &api.get_into {
-        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
+        field_helpers::get_into(output, plan, getter, &offset, None, ReuseSource::Element)?;
     }
     indexed::fields(output, plan, node, element, &position)
 }
@@ -899,7 +905,7 @@ fn property(
             getter,
             &offset,
             tag.map(|tag| (tag, "$[offset]")),
-            RebindSource::Field,
+            ReuseSource::Field,
         )?;
     }
     Ok(())

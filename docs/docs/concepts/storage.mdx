@@ -41,46 +41,46 @@ objects. These rules apply to nested inputs and iterator-backed sources too.
 
 ## Reuse a view
 
-In TypeScript, Dart, and Python, each access to a child view or numeric array
-creates a new wrapper over the same bytes. Keep the result in a local variable
-for repeated reads.
+In TypeScript, Dart, and Python, `PointView.wrap(storage, reuse, offset)`
+returns a view over an existing encoding. Omit `reuse` to create a view, or
+pass an existing view to move it to the new location and return the same object.
+The byte offset defaults to zero and is relative to the supplied `Storage`.
 
-For a field that returns a view, `shape.getPositionInto(point)` reuses an
-existing `point` instead of allocating another view. Python spells this
-`shape.get_position_into(point)`. Indexed field access takes the index first,
-as in `shapes.getPositionInto(i, point)`.
+For nested views, let the parent locate the field or element. The last argument
+is optional in each of these calls.
 
-Use `getInto(index, result)` (`get_into` in Python) to move one element view
-through a collection.
+| Access | TypeScript and Dart | Python |
+| --- | --- | --- |
+| Field | `shape.getPositionInto(point)` | `shape.get_position_into(point)` |
+| Element | `points.getInto(i, point)` | `points.get_into(i, point)` |
+| Indexed field | `shapes.getPositionInto(i, point)` | `shapes.get_position_into(i, point)` |
 
 ```typescript
+import type { PointView } from "./generated/drawing.js";
+
 const points = drawing.points;
-if (points.length > 0) {
-    const point = points.get(0);
-    let totalX = point.x;
-    for (let i = 1; i < points.length; ++i) {
-        points.getInto(i, point);
-        totalX += point.x;
-    }
-    console.log(totalX);
+let point: PointView | undefined;
+let totalX = 0;
+for (let i = 0; i < points.length; ++i) {
+    point = points.getInto(i, point);
+    totalX += point.x;
 }
+console.log(totalX);
 ```
 
-For optional values and variant fields, these methods return a boolean.
-An absent value or inactive variant returns `false` and leaves the destination
-unchanged. Use the ordinary getter to distinguish nested optional states.
+For an absent value or inactive variant, reusable getters return `undefined`
+in TypeScript, `null` in Dart, or `None` in Python. The supplied view stays
+unchanged. To keep it for the next call, update your variable only when the
+getter returns a view. Use the ordinary getter to distinguish nested optional states.
 
-Use `point.rebind(storage, byteOffset)` to point at an existing encoding
-directly. The offset defaults to zero and is relative to the supplied
-`Storage`. All references to `point` follow the new binding. Previously
-returned child views and numeric arrays still refer to their original bytes.
+All references to a reused view follow its new binding. Previously returned
+child views and numeric arrays still refer to their original bytes.
 
-When calling `rebind` directly, ensure that the start of the `Storage` region
+When calling `wrap` directly, ensure that the start of the `Storage` region
 and the relative byte offset each satisfy the destination view's alignment.
 For 8-byte alignment, a storage start at byte 4 and an offset of 12 are
 invalid even though they add up to 16. In that case, wrap the region starting
-at byte 16 in a new `Storage` and pass offset zero. `rebind` assumes the caller
-has checked alignment.
+at byte 16 in a new `Storage` and pass offset zero.
 
 ## Align a region inside a larger buffer
 

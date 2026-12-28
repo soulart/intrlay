@@ -44,7 +44,7 @@ pub struct Options {
     pub exposure: Exposure,
     pub explicit_exposure: bool,
     pub generation: ApiGeneration,
-    pub rebind: Option<bool>,
+    pub reuse: Option<bool>,
     pub component_accessors: Option<bool>,
     pub byte_range_accessors: Option<bool>,
     pub value_accessors: Option<bool>,
@@ -92,7 +92,7 @@ impl Options {
                 if let Some(setters) = overrides.generate_setters {
                     self.generation.setters = setters;
                 }
-                self.rebind = overrides.generate_rebind.or(self.rebind);
+                self.reuse = overrides.generate_reuse.or(self.reuse);
                 if let Some(components) = overrides.generate_component_accessors {
                     self.component_accessors = Some(components);
                 }
@@ -1057,7 +1057,7 @@ fn accessor_options(options: Option<&TargetOptions>) -> ViewOptions {
     options.map_or_else(ViewOptions::default, |options| ViewOptions {
         generate_getters: options.generate_getters,
         generate_setters: options.generate_setters,
-        generate_rebind: options.generate_rebind,
+        generate_reuse: options.generate_reuse,
         generate_component_accessors: options.generate_component_accessors,
         generate_byte_range_accessors: options.generate_byte_range_accessors,
         generate_value_accessors: options.generate_value_accessors,

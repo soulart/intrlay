@@ -108,13 +108,13 @@ impl TypeGraph {
             for field in node.fields_mut() {
                 let mut options = configuration.clone();
                 options.override_with(&field.declared_accessors);
-                // A direct rebind setting selects the parent's reusable getter.
+                // A direct reuse setting selects the parent's reusable getter.
                 // The returned view has its own independently inherited policy.
-                options.generate_rebind = field
+                options.generate_reuse = field
                     .declared_accessors
-                    .generate_rebind
-                    .or(field.options.view.generate_rebind)
-                    .or(children.generate_rebind);
+                    .generate_reuse
+                    .or(field.options.view.generate_reuse)
+                    .or(children.generate_reuse);
                 apply(&mut field.options, &options);
             }
             let owner = node.options.clone();
@@ -363,7 +363,7 @@ fn inherit_inline(options: &mut Options, parent: AccessorRequest) {
 }
 
 fn apply(options: &mut Options, configuration: &ViewOptions) {
-    options.rebind = configuration.generate_rebind.or(options.rebind);
+    options.reuse = configuration.generate_reuse.or(options.reuse);
     if let Some(getters) = configuration.generate_getters {
         options.generation.getters = getters;
     }

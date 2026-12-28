@@ -26,7 +26,7 @@ impl Region {
 }
 
 impl TypeGraph {
-    /// Leave a sequence at its header. Rebinding needs both the offset and
+    /// Leave a sequence at its header. Wrapping needs both the offset and
     /// count, whereas a numeric component accessor needs the payload address.
     pub fn region(&self, id: Id, exposure: Exposure) -> Option<Region> {
         self.resolve_region(id, exposure, |_, _| {})

@@ -86,9 +86,9 @@ void checkCollectionPolicy() {
     optional: points, boxed: points, inherited: points, omitted: points, points: points, fixed: fixed,
   ));
   final reused = wrapped.boxed;
-  check(wrapped.getOptionalInto(reused));
+  check(identical(wrapped.getOptionalInto(reused), reused));
   check(reused.getXByteOffset(1) == wrapped.optional!.getXByteOffset(1));
-  wrapped.getInheritedInto(reused);
+  check(identical(wrapped.getInheritedInto(reused), reused));
   check(reused.getXByteOffset(1) == wrapped.inherited.getXByteOffset(1));
   for (final range in [wrapped.optional!, wrapped.boxed, wrapped.inherited]) {
     check(wrapped.storage.data.getFloat32(range.getXByteOffset(1), Endian.little) == 3);
@@ -123,17 +123,15 @@ void main() {
       reuse.PointInput(x: 3, y: 4),
       reuse.PointInput(x: 5, y: 6),
     ]),
-    pinned: intrlay.SequenceInput.from([reuse.PinnedInput(rebind: 7)]),
+    pinned: intrlay.SequenceInput.from([reuse.PinnedInput(wrap: 7)]),
   ));
-  absent(() => (policy as dynamic).rebind);
   absent(() => (policy as dynamic).getFixedInto);
-  absent(() => (policy.points as dynamic).rebind);
   absent(() => (policy.points as dynamic).getInto);
   absent(() => (policy.pinned as dynamic).getInto);
-  check(policy.pinned[0].rebind == 7);
+  check(policy.pinned[0].wrap == 7);
   final reused = policy.points[0];
   check(reused.x == 1);
-  policy.fixed.getInto(1, reused);
+  check(identical(policy.fixed.getInto(1, reused), reused));
   check(reused.x == 5);
 
   final collections = reuse.CollectionsView.create(const reuse.CollectionsInput(
@@ -161,11 +159,14 @@ void main() {
     choices: [reuse.ChoiceEmptyInput(), reuse.ChoicePointInput(point: reuse.PointInput(x: 11, y: 12))],
   ));
   absent(() => (nestedReuse as dynamic).getPinnedInto);
-  check(nestedReuse.optional.getInto(1, reused));
-  check(!nestedReuse.optional.getInto(0, reused) && reused.x == 9);
+  check(nestedReuse.optional.getInto(0) == null);
+  check(nestedReuse.optional.getInto(1)!.x == 9);
+  check(identical(nestedReuse.optional.getInto(1, reused), reused));
+  check(nestedReuse.optional.getInto(0, reused) == null && reused.x == 9);
   absent(() => (nestedReuse.choices as dynamic)[0]);
-  check(nestedReuse.choices.getPointPointInto(1, reused));
-  check(!nestedReuse.choices.getPointPointInto(0, reused) && reused.x == 11);
+  check(nestedReuse.choices.getPointPointInto(1)!.x == 11);
+  check(identical(nestedReuse.choices.getPointPointInto(1, reused), reused));
+  check(nestedReuse.choices.getPointPointInto(0, reused) == null && reused.x == 11);
 
   final sample = read.ReadFrameView(Uint8List.fromList(sampleBytes));
   final points = <dynamic>[
@@ -179,16 +180,16 @@ void main() {
   }
   absent(() { (sample as dynamic).setPosition(read.Vec3Input(x: 1, y: 2, z: 3)); });
   absent(() { (sample.points as dynamic)[0] = read.PointInput(x: 1, y: 2); });
-  final destination = sample.points[0];
-  check(sample.getOptionalInto(destination) && destination.x == 4);
-  check(sample.choice.getPointPointInto(destination) && destination.x == 12);
-  final branch = sample.branch;
-  branch.getPositionInto(destination);
+  final destination = sample.points.getInto(0);
+  check(identical(sample.getOptionalInto(destination), destination) && destination.x == 4);
+  check(identical(sample.choice.getPointPointInto(destination), destination) && destination.x == 12);
+  final branch = sample.getBranchInto();
+  check(identical(branch.getPositionInto(destination), destination));
   check(destination.x == 14);
-  check(branch.getNextInto(branch));
-  check(!branch.getNextInto(branch) && branch.position.x == 16);
+  check(identical(branch.getNextInto(branch), branch));
+  check(branch.getNextInto(branch) == null && branch.position.x == 16);
   final sequence = read.ReadFrameView(Uint8List.fromList(sampleBytes)).points;
-  sample.getPointsInto(sequence);
+  check(identical(sample.getPointsInto(sequence), sequence));
   check(identical(sequence.storage, sample.storage) && sequence[0].x == 6);
 
   final combined = shared.ReadFrameView(Uint8List.fromList(sampleBytes));

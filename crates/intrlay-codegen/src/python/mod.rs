@@ -4,7 +4,7 @@ use intrlay_schema::{Exposure, Scalar};
 
 use crate::{
     GenerateError,
-    api::{Accessor, CollectionAccessors, RebindSource, ViewStorage},
+    api::{Accessor, CollectionAccessors, ReuseSource, ViewStorage},
     plan::{Field, GenerationPlan, Id, Kind, Node, TypeGraph, WriterParameters},
 };
 
@@ -666,44 +666,29 @@ fn view_storage(
     for key in collection_fields {
         writeln!(output, "    $[{key}]: _builtins.int")?;
     }
-    let reusable = node.options.emits_rebind();
     if !collection_fields.is_empty() {
         writeln!(
             output,
-            "\n    def __init__(self, buffer: _abc.Buffer | _intrlay.Storage, offset: _builtins.int = 0) -> None:\n        super().__init__(buffer, offset)"
+            "\n    def __init__(self, buffer: _abc.Buffer | _intrlay.Storage, offset: _builtins.int = 0) -> None:\n        super().__init__(buffer, offset)\n        storage = self._storage"
         )?;
-        if reusable {
-            writeln!(output, "        self.$[rebind](self._storage, offset)")?;
-        } else {
-            writeln!(output, "        storage = self._storage")?;
-        }
+        collection_layout(output, collection_fields, "self")?;
     }
-    if reusable {
-        let unused = if storage.fields().is_empty() {
-            "  # noqa: ARG002 - Keep the public offset keyword."
-        } else {
-            ""
-        };
+    if node.options.emits_wrap() {
         writeln!(
             output,
-            "\n    def $[rebind](self, storage: _intrlay.Storage, offset: _builtins.int = 0) -> None:{unused}\n        self._storage = storage"
+            r"
+    @_builtins.classmethod
+    def $[wrap](cls, storage: _intrlay.Storage, reuse: _typing.Self | None = None, offset: _builtins.int = 0) -> _typing.Self:
+        if reuse is None:
+            return cls(storage, offset)
+
+        reuse._storage = storage"
         )?;
         if storage == ViewStorage::Offset {
-            writeln!(output, "        self._offset = offset")?;
+            writeln!(output, "        reuse._offset = offset")?;
         }
-    }
-    // Collections initialize their layout in rebind or directly in __init__.
-    if collection_fields.contains(&"element_offset") {
-        writeln!(
-            output,
-            "        self.$[element_offset] = offset + storage.u32[offset // 4]"
-        )?;
-    }
-    if collection_fields.contains(&"element_count") {
-        writeln!(
-            output,
-            "        self.$[element_count] = storage.u32[offset // 4 + 1]"
-        )?;
+        collection_layout(output, collection_fields, "reuse")?;
+        writeln!(output, "        return reuse")?;
     }
     // Keep runtime descriptors on the direct private slot. The public property
     // follows naming policy without adding a property lookup to field reads.
@@ -711,6 +696,26 @@ fn view_storage(
         output,
         "\n    @_builtins.property\n    def $[storage](self) -> _intrlay.Storage:\n        \"\"\"Backing bytes and numeric projections shared by this view.\"\"\"\n        return self._storage"
     )?;
+    Ok(())
+}
+
+fn collection_layout(
+    output: &mut String,
+    fields: &[&str],
+    receiver: &str,
+) -> Result<(), GenerateError> {
+    if fields.contains(&"element_offset") {
+        writeln!(
+            output,
+            "        {receiver}.$[element_offset] = offset + storage.u32[offset // 4]"
+        )?;
+    }
+    if fields.contains(&"element_count") {
+        writeln!(
+            output,
+            "        {receiver}.$[element_count] = storage.u32[offset // 4 + 1]"
+        )?;
+    }
     Ok(())
 }
 
@@ -796,7 +801,7 @@ fn view_members(
                     getter,
                     "self._offset",
                     None,
-                    RebindSource::Field,
+                    ReuseSource::Field,
                 )?;
             }
         }
@@ -856,7 +861,7 @@ fn sequence_view(
         )?;
     }
     if let Some(getter) = &api.get_into {
-        field_helpers::get_into(output, plan, getter, &offset, None, RebindSource::Element)?;
+        field_helpers::get_into(output, plan, getter, &offset, None, ReuseSource::Element)?;
     }
     if api.getter {
         writeln!(
@@ -893,7 +898,7 @@ fn property(
             getter,
             &offset,
             tag.map(|tag| (tag, "self._offset")),
-            RebindSource::Field,
+            ReuseSource::Field,
         )?;
     }
     Ok(())

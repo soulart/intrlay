@@ -7,7 +7,7 @@ from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "target/compositions"))
 from bindings import RenamedListView, ProjectionSetView, WrappedScalarsView, CachedChildrenView, OptionalRootView, CachedRootView, CachedChoiceKind
-from intrlay import Some, zeroed, FloatView
+from intrlay import Some, Storage, zeroed, FloatView
 from bindings import ZeroedArraysInput, ZeroedArraysView
 from bindings import NumericItemsView, ReusableBatchInput, ReusableBatchView, ReusableRowInput, SharedView
 from bindings import ContainersView, TupleRootView, TupleTreeView
@@ -267,7 +267,13 @@ cached_root.value.value = 2
 assert cached_root.value.value == 2
 
 
-def check_rebind() -> None:
+def check_reuse() -> None:
+    pair = Storage(bytearray(8))
+    pair.u32[0], pair.u32[1] = 18, 42
+    root = SharedView.wrap(pair)
+    assert root.storage is pair and root.value == 18
+    assert SharedView.wrap(pair, root, 4) is root and root.value == 42
+
     first_row: ReusableRowInput = dict(values=[10, 20], child=dict(value=1))
     last_row: ReusableRowInput = dict(values=[30], child=dict(value=2))
     value: ReusableBatchInput = dict(rows=[first_row, last_row], row=first_row)
@@ -286,21 +292,22 @@ def check_rebind() -> None:
             pass
         else:
             raise AssertionError("write_into accepted an invalid buffer")
-    rows = batch.rows
-    item = batch.row
+    rows = batch.get_rows_into()
+    item = batch.get_row_into()
+    assert batch.get_row_into() is not item
     old_child = item.child
     old_values = item.values
     assert item.values is not old_values
-    rows.get_into(1, item)
+    assert rows.get_into(1, item) is item
     assert list(item.values) == [30] and item.child is not None and item.child.value == 2
     assert old_child is not None and old_child.value == 1 and list(old_values) == [10, 20]
     assert batch.row.child is not None and batch.row.child.value == 1
     other_batch = ReusableBatchView.create(dict(rows=[dict(values=[], child=None)], row=last_row))
-    batch.rebind(other_batch.storage)
+    assert ReusableBatchView.wrap(other_batch.storage, batch) is batch
     assert batch.row.child is not None and batch.row.child.value == 2 and len(rows) == 2
-    rows.rebind(other_batch.storage)
+    assert batch.get_rows_into(rows) is rows
     assert len(rows) == 1
-    rows.get_into(0, item)
+    assert rows.get_into(0, item) is item
     assert item.child is None and len(item.values) == 0
     try:
         rows.get_into(-1, item)
@@ -310,4 +317,4 @@ def check_rebind() -> None:
         raise AssertionError("get_into accepted a negative index")
 
 
-check_rebind()
+check_reuse()

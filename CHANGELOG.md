@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.13]
+
+- **Breaking changes to view reuse in TypeScript, Dart, and Python.**
+  Replace `point.rebind(storage, offset)` with
+  `point = PointView.wrap(storage, point, offset)`. Omit the view to create one.
+- `getInto` and field helpers such as `getPositionInto` (`get_into` and
+  `get_position_into` in Python) now return the view they create or reuse.
+  For example, use `point = points.getInto(i, point)` throughout a loop.
+- For absent values and inactive enum variants, these helpers leave the
+  supplied view unchanged and return `undefined` in TypeScript, `null` in
+  Dart, or `None` in Python. In Python, use `is not None` to distinguish
+  an empty collection from an absent one.
+- Rename `generate(rebind = false)` to `generate(reuse = false)` in Rust
+  and `generate.rebind = false` to `generate.reuse = false` in C++.
+
+Regenerate bindings after updating annotations. The wire format is unchanged.
+
 ## [0.1.12]
 
 - **Breaking annotation changes.** Group generation options under `generate`

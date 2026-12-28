@@ -5,7 +5,7 @@ use std::fmt::Write;
 use super::{documentation, load, scalar_type, store};
 use crate::{
     GenerateError,
-    api::{FieldHelpers, RebindGetter, RebindSource},
+    api::{FieldHelpers, ReusableGetter, ReuseSource},
     plan::{ByteRange, Field, Region, RegionStep, TypeGraph},
 };
 
@@ -70,36 +70,39 @@ fn inline_hints(output: &mut String) -> Result<(), GenerateError> {
 pub(super) fn get_into(
     output: &mut String,
     plan: &TypeGraph,
-    getter: &RebindGetter,
+    getter: &ReusableGetter,
     offset: &str,
     tag: Option<(u32, &str)>,
-    source: RebindSource<'_>,
+    source: ReuseSource<'_>,
 ) -> Result<(), GenerateError> {
     let region = &getter.region;
     let conditional = tag.is_some() || region.optional();
-    let docs = source.docs(conditional);
+    let docs = source.docs(conditional, "null");
     let name = &getter.name;
     let target = plan.view_name(region.target);
-    let result = if conditional { "core.bool" } else { "void" };
-    let index = if matches!(source, RebindSource::Field) {
+    let optional = if conditional { "?" } else { "" };
+    let index = if matches!(source, ReuseSource::Field) {
         ""
     } else {
         "core.int index, "
     };
     writeln!(output)?;
     documentation::write(output, &docs, "  ")?;
-    writeln!(output, "  {result} {name}({index}{target} result) {{")?;
+    writeln!(
+        output,
+        "  {target}{optional} {name}({index}[{target}? reuse]) {{"
+    )?;
     let address = if tag.is_none() && region.steps.is_empty() {
         offset
     } else {
-        let prefix = position(region, offset, tag, " false");
+        let prefix = position(region, offset, tag, " null");
         writeln!(output, "    {}", prefix.trim_end().replace('\n', "\n    "))?;
         "position"
     };
-    writeln!(output, "    result.$[rebind](this.$[storage], {address});")?;
-    if conditional {
-        writeln!(output, "    return true;")?;
-    }
+    writeln!(
+        output,
+        "    return {target}.$[wrap](this.$[storage], reuse, {address});"
+    )?;
     writeln!(output, "  }}")?;
     Ok(())
 }

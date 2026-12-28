@@ -42,17 +42,17 @@ def encoded():
 policy = reuse.ReusePolicyView.create({
     "points": [{"x": 1, "y": 2}],
     "fixed": [{"x": 3, "y": 4}, {"x": 5, "y": 6}],
-    "pinned": [{"rebind": 7}],
+    "pinned": [{"wrap": 7}],
 })
-assert not hasattr(policy, "rebind")
+assert not hasattr(policy, "wrap")
 assert not hasattr(policy, "get_fixed_into")
-assert not hasattr(policy.points, "rebind")
+assert not hasattr(policy.points, "wrap")
 assert not hasattr(policy.points, "get_into")
 assert not hasattr(policy.pinned, "get_into")
-assert policy.pinned[0].rebind == 7
+assert policy.pinned[0].wrap == 7
 reused = policy.points[0]
 assert reused.x == 1
-policy.fixed.get_into(1, reused)
+assert policy.fixed.get_into(1, reused) is reused
 assert reused.x == 5
 
 collections = reuse.CollectionsView.create({
@@ -77,12 +77,15 @@ nested_reuse = reuse.NestedView.create({
     "choices": [{"kind": reuse.ChoiceKind.Empty}, {"kind": reuse.ChoiceKind.Point, "point": {"x": 11, "y": 12}}],
 })
 assert not hasattr(nested_reuse, "get_pinned_into")
-assert nested_reuse.optional.get_into(1, reused)
-assert not nested_reuse.optional.get_into(0, reused)
+assert nested_reuse.optional.get_into(0) is None
+assert nested_reuse.optional.get_into(1).x == 9
+assert nested_reuse.optional.get_into(1, reused) is reused
+assert nested_reuse.optional.get_into(0, reused) is None
 assert reused.x == 9
 assert not hasattr(nested_reuse.choices, "__getitem__")
-assert nested_reuse.choices.get_point_point_into(1, reused)
-assert not nested_reuse.choices.get_point_point_into(0, reused)
+assert nested_reuse.choices.get_point_point_into(1).x == 11
+assert nested_reuse.choices.get_point_point_into(1, reused) is reused
+assert nested_reuse.choices.get_point_point_into(0, reused) is None
 assert reused.x == 11
 
 sample = read.ReadFrameView(encoded())
@@ -95,19 +98,19 @@ for point, expected in [
     assert isinstance(type(point).x, property) and type(point).x.fset is None
 assert not hasattr(sample, "set_position")
 assert not hasattr(sample.points, "__setitem__")
-destination = sample.points[0]
-assert sample.get_optional_into(destination)
+destination = sample.points.get_into(0)
+assert sample.get_optional_into(destination) is destination
 assert destination.x == 4
-assert sample.choice.get_point_point_into(destination)
+assert sample.choice.get_point_point_into(destination) is destination
 assert destination.x == 12
-branch = sample.branch
-branch.get_position_into(destination)
+branch = sample.get_branch_into()
+assert branch.get_position_into(destination) is destination
 assert destination.x == 14
-assert branch.get_next_into(branch)
-assert not branch.get_next_into(branch)
+assert branch.get_next_into(branch) is branch
+assert branch.get_next_into(branch) is None
 assert branch.position.x == 16
 sequence = read.ReadFrameView(encoded()).points
-sample.get_points_into(sequence)
+assert sample.get_points_into(sequence) is sequence
 assert sequence.storage is sample.storage and sequence[0].x == 6
 
 combined = shared.ReadFrameView(encoded())
@@ -243,9 +246,9 @@ wrapped = collection_policy.WrappedCollectionsView.create({
     "optional": pair, "boxed": pair, "inherited": pair, "omitted": pair, "points": pair, "fixed": pair,
 })
 reused = wrapped.boxed
-assert wrapped.get_optional_into(reused)
+assert wrapped.get_optional_into(reused) is reused
 assert reused.get_x_byte_offset(1) == wrapped.optional.get_x_byte_offset(1)
-wrapped.get_inherited_into(reused)
+assert wrapped.get_inherited_into(reused) is reused
 assert reused.get_x_byte_offset(1) == wrapped.inherited.get_x_byte_offset(1)
 for region in (wrapped.optional, wrapped.boxed, wrapped.inherited):
     assert wrapped.storage.f32[region.get_x_byte_offset(1) // 4] == 3

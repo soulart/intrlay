@@ -62,7 +62,7 @@ struct RequestScope {
 pub struct AccessorRequest {
     pub getters: bool,
     pub setters: bool,
-    pub rebind: bool,
+    pub reuse: bool,
     pub components: Option<bool>,
     pub byte_ranges: Option<bool>,
     pub values: Option<bool>,
@@ -74,7 +74,7 @@ impl AccessorRequest {
         Self {
             getters: options.generation.getters,
             setters: options.generation.setters,
-            rebind: options.rebind.unwrap_or(true),
+            reuse: options.reuse.unwrap_or(true),
             components: options.component_accessors,
             byte_ranges: options.byte_range_accessors,
             values: options.value_accessors,
@@ -86,7 +86,7 @@ impl AccessorRequest {
     pub fn inherit(mut self, parent: Self) -> Self {
         self.getters &= parent.getters;
         self.setters &= parent.setters;
-        self.rebind &= parent.rebind;
+        self.reuse &= parent.reuse;
         self.inherit_helpers(parent);
         self
     }
@@ -181,8 +181,8 @@ impl Options {
     }
 
     /// Only actual views participate. Inline projections do not use a wrapper.
-    pub fn emits_rebind(&self) -> bool {
-        self.view_requests().any(|request| request.rebind)
+    pub fn emits_wrap(&self) -> bool {
+        self.view_requests().any(|request| request.reuse)
     }
 
     /// An array must remain navigable when this field or an inherited view
